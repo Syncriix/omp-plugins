@@ -27,13 +27,13 @@ Then, inside OMP:
 /model-prompt
 ```
 
-Search saved model prompts, preview a selection, and press **Enter** to edit it. The active model is included even without a saved prompt, and browsing does not switch models. Saved instructions are added to OMP's system prompt—not substituted for it—on your next prompt to that model.
+Pick a saved model prompt and edit it. The active model is listed first even without a saved prompt, and picking does not switch models. Saved instructions are added to OMP's system prompt—not substituted for it—on your next prompt to that model.
 
 ## Plugin catalog
 
 | Plugin | What it does | Version |
 | --- | --- | --- |
-| [**model-prompt**](plugins/model-prompt/README.md) | Browse and edit persistent Markdown instructions for each provider/model pair. | `0.2.0` |
+| [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.0` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.0` |
 
@@ -42,7 +42,7 @@ The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers u
 ### Why model-prompt?
 
 - **Instructions that follow the model.** Tune one provider/model pair without changing the others.
-- **Browse before you edit.** Search saved prompts and read a live preview without switching models.
+- **Pick before you edit.** See every saved prompt with its first line, and edit any of them without switching models.
 - **Ordinary Markdown.** Edit in OMP or your own editor; back up and sync the files with tools you already use.
 - **Additive, not a replacement.** Keep OMP's existing system-prompt blocks intact.
 

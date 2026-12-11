@@ -1,7 +1,7 @@
 {
   "name": "@syncriix/omp-model-prompt",
-  "version": "0.2.0",
-  "description": "Native Oh My Pi per-model prompt addenda with an interactive editor and agent tools.",
+  "version": "0.3.0",
+  "description": "Native Oh My Pi per-model prompt addenda with a picker, editor and agent tools.",
   "type": "module",
   "license": "MIT",
   "author": "Luke Melnik",

@@ -3,6 +3,21 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Model Prompt 0.3.0 — 2026-12-11
+
+### Fixed
+
+- Loads on OMP 19, which refuses extensions that import the old `pi-tui` terminal UI library. In 0.2.0 that also dropped the per-model prompt from every session.
+
+### Changed
+
+- Bare `/model-prompt` opens OMP's built-in picker instead of the custom two-pane browser. Each row shows the model and the first line of its prompt; type-to-search applies once the list outgrows the screen. The rendered preview is gone.
+- `/model-prompt show` draws the prompt in the transcript, excluded from the model's context, instead of a scrolling overlay. It now also works over RPC.
+
+### Compatibility
+
+- Verified on OMP 19.4.11 and 18.20.1 (NixOS, WSL): the extension loads, `show` and the picker work over RPC, and on 19.4.11 the prompt reaches the model.
+
 ## Licensing — 2026-11-08
 
 - The marketplace root and Strip Autonomy Push move from MIT to BEERWARE-MIT (Beerware with the MIT warranty disclaimer). Copies obtained earlier stay available under MIT.

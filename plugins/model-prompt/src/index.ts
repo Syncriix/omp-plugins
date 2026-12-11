@@ -6,7 +6,8 @@
  *
  * Features:
  * - Appends the current model's addendum in before_agent_start
- * - /model-prompt show|edit|clear for manual management
+ * - /model-prompt picks a saved prompt to edit; /model-prompt show|edit|clear act on the
+ *   current model. All UI uses OMP's built-in dialogs and transcript messages.
  * - model_prompt_show and model_prompt_edit tools so the model can inspect/update
  *   its own model-specific instructions when the user explicitly asks
  *
@@ -17,26 +18,10 @@
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Api, Model } from "@oh-my-pi/pi-ai";
-import type {
-	ExtensionAPI,
-	ExtensionContext,
-	KeybindingsManager,
-	Theme,
-} from "@oh-my-pi/pi-coding-agent";
-import type { Component, Focusable, TUI } from "@oh-my-pi/pi-tui";
-// OMP's standalone executable supplies runtime UI exports through these host shims.
-// Native package specifiers remain type-only so no npm packages are required.
-import { DynamicBorder, getAgentDir, keyHint } from "@mariozechner/pi-coding-agent";
-import {
-	Container,
-	Spacer,
-	Text,
-	truncateToWidth,
-	wrapTextWithAnsi,
-	visibleWidth,
-} from "@mariozechner/pi-tui";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+// OMP resolves @oh-my-pi/* to the packages bundled in its executable; no npm install needed.
+import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
 import { applyExactEdits, type ModelPromptEditInput } from "./edits";
-import { showModelPromptBrowser, type PromptBrowserEntry } from "./browser";
 
 interface ModelPromptInfo {
 	provider: string;
@@ -193,162 +178,40 @@ function formatModelPromptBody(info: ModelPromptInfo): string {
 	return [`Current model: ${info.label}`, `Path: ${info.path}`, "", info.content].join("\n");
 }
 
-class PromptScrollView implements Component {
-	private readonly tui: TUI;
-	private readonly theme: Theme;
-	private readonly lines: string[];
-	private scrollOffset = 0;
-
-	constructor(tui: TUI, theme: Theme, body: string) {
-		this.tui = tui;
-		this.theme = theme;
-		this.lines = body.split("\n");
-	}
-
-	invalidate(): void {}
-
-	scrollBy(delta: number): void {
-		this.scrollOffset = Math.max(0, this.scrollOffset + delta);
-	}
-
-	page(direction: -1 | 1): void {
-		const pageSize = Math.max(5, Math.floor(this.tui.terminal.rows * 0.3));
-		this.scrollBy(direction * pageSize);
-	}
-
-	render(width: number): string[] {
-		const horizontal = this.theme.fg("borderMuted", "─");
-		const contentWidth = Math.max(1, width - 2);
-		const maxVisibleLines = Math.max(5, Math.floor(this.tui.terminal.rows * 0.3));
-		const wrappedLines = this.lines.flatMap((line) => {
-			if (line.length === 0) return [""];
-			const wrapped = wrapTextWithAnsi(line, contentWidth);
-			return wrapped.length > 0 ? wrapped : [""];
-		});
-		const maxScrollOffset = Math.max(0, wrappedLines.length - maxVisibleLines);
-		this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, maxScrollOffset));
-		const visibleLines = wrappedLines.slice(this.scrollOffset, this.scrollOffset + maxVisibleLines);
-		const result: string[] = [];
-
-		if (this.scrollOffset > 0) {
-			const indicator = `─── ↑ ${this.scrollOffset} more `;
-			const remaining = Math.max(0, width - visibleWidth(indicator));
-			result.push(this.theme.fg("borderMuted", indicator + "─".repeat(remaining)));
-		} else {
-			result.push(horizontal.repeat(width));
-		}
-
-		for (const line of visibleLines) {
-			result.push(` ${truncateToWidth(line, contentWidth, "", true)} `);
-		}
-
-		const linesBelow = wrappedLines.length - (this.scrollOffset + visibleLines.length);
-		if (linesBelow > 0) {
-			const indicator = `─── ↓ ${linesBelow} more `;
-			const remaining = Math.max(0, width - visibleWidth(indicator));
-			result.push(this.theme.fg("borderMuted", indicator + "─".repeat(remaining)));
-		} else {
-			result.push(horizontal.repeat(width));
-		}
-
-		return result;
-	}
-}
-
-class PromptViewerComponent extends Container implements Focusable {
-	private readonly keybindings: KeybindingsManager;
-	private readonly scrollView: PromptScrollView;
-	private readonly onClose: () => void;
-
-	focused = false;
-
-	constructor(
-		tui: TUI,
-		theme: Theme,
-		keybindings: KeybindingsManager,
-		title: string,
-		subtitle: string,
-		body: string,
-		onClose: () => void,
-	) {
-		super();
-		this.keybindings = keybindings;
-		this.scrollView = new PromptScrollView(tui, theme, body);
-		this.onClose = onClose;
-
-		this.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
-		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("accent", theme.bold(title)), 1, 0));
-		this.addChild(new Text(theme.fg("muted", subtitle), 1, 0));
-		this.addChild(new Spacer(1));
-		this.addChild(this.scrollView);
-		this.addChild(new Spacer(1));
-		this.addChild(
-			new Text(
-				theme.fg(
-					"dim",
-					[
-						keyHint("tui.editor.cursorUp", "scroll up"),
-						keyHint("tui.editor.cursorDown", "scroll down"),
-						keyHint("tui.editor.pageUp", "page up"),
-						keyHint("tui.editor.pageDown", "page down"),
-						keyHint("tui.select.cancel", "close"),
-					].join("  "),
-				),
-				1,
-				0,
-			),
-		);
-		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
-	}
-
-	handleInput(data: string): void {
-		if (this.keybindings.matches(data, "tui.select.cancel") || this.keybindings.matches(data, "tui.select.confirm")) {
-			this.onClose();
-			return;
-		}
-		if (this.keybindings.matches(data, "tui.editor.cursorUp")) {
-			this.scrollView.scrollBy(-1);
-			return;
-		}
-		if (this.keybindings.matches(data, "tui.editor.cursorDown")) {
-			this.scrollView.scrollBy(1);
-			return;
-		}
-		if (this.keybindings.matches(data, "tui.editor.pageUp")) {
-			this.scrollView.page(-1);
-			return;
-		}
-		if (this.keybindings.matches(data, "tui.editor.pageDown")) {
-			this.scrollView.page(1);
-		}
-	}
-}
-
-async function showModelPromptViewer(ctx: ExtensionContext, info: ModelPromptInfo): Promise<void> {
-	if (!ctx.hasUI || ctx.mode !== "tui") {
-		throw new Error("/model-prompt show requires the interactive terminal UI. Use model_prompt_show in other modes.");
-	}
-
-	await ctx.ui.custom<void>((tui, theme, keybindings, done): Component => {
-		return new PromptViewerComponent(
-			tui,
-			theme,
-			keybindings,
-			`Global model prompt for ${info.label}`,
-			info.path,
-			formatModelPromptBody(info),
-			() => done(undefined),
-		);
+/** Draws the prompt in the transcript without adding it to the model's context. */
+function showModelPrompt(pi: ExtensionAPI, info: ModelPromptInfo): void {
+	pi.sendMessage({
+		customType: "model-prompt",
+		content: formatModelPromptBody(info),
+		display: true,
+		excludeFromContext: true,
 	});
 }
 
-async function showModelPromptEditor(ctx: ExtensionContext, info: ModelPromptInfo): Promise<string | undefined> {
-	if (!ctx.hasUI) {
-		throw new Error("/model-prompt edit requires interactive or RPC UI support.");
-	}
+function describePrompt(info: ModelPromptInfo): string {
+	const firstLine = info.content.split("\n").find(line => line.trim() !== "")?.trim();
+	if (!firstLine) return info.exists ? "empty file" : "no saved prompt";
+	return firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
+}
 
+/** Lets the user pick one of the saved prompts or the active model's; undefined on cancel. */
+async function pickModelPrompt(
+	ctx: ExtensionContext,
+	prompts: readonly ModelPromptInfo[],
+): Promise<ModelPromptInfo | undefined> {
+	const byLabel = new Map<string, ModelPromptInfo>();
+	for (const prompt of prompts) {
+		const current = prompt.provider === ctx.model?.provider && prompt.modelId === ctx.model?.id;
+		byLabel.set(current ? `${prompt.label} [current]` : prompt.label, prompt);
+	}
+	const selected = await ctx.ui.select(
+		"Model prompts",
+		[...byLabel].map(([label, prompt]) => ({ label, description: describePrompt(prompt) })),
+	);
+	return selected === undefined ? undefined : byLabel.get(selected);
+}
+
+async function showModelPromptEditor(ctx: ExtensionContext, info: ModelPromptInfo): Promise<string | undefined> {
 	return ctx.ui.editor(
 		info.hasContent ? `Edit global model prompt for ${info.label}` : `Create global model prompt for ${info.label}`,
 		info.content,
@@ -509,21 +372,12 @@ export default function modelPromptExtension(pi: ExtensionAPI) {
 		description: "Browse, edit, show, or clear model prompt addenda",
 		handler: async (args, ctx) => {
 			const subcommand = args.trim();
+			if (!ctx.hasUI && subcommand !== "show") {
+				throw new Error("/model-prompt needs interactive or RPC UI support. Use model_prompt_show and model_prompt_edit instead.");
+			}
 			let info: ModelPromptInfo;
 			if (subcommand === "") {
-				const prompts = await listModelPrompts(ctx.model);
-				const entries: PromptBrowserEntry[] = prompts.map(prompt => ({
-					key: prompt.label,
-					label: prompt.label,
-					provider: prompt.provider,
-					modelId: prompt.modelId,
-					path: prompt.path,
-					content: prompt.content,
-					current: prompt.provider === ctx.model?.provider && prompt.modelId === ctx.model?.id,
-				}));
-				const selected = await showModelPromptBrowser(ctx, entries);
-				if (!selected) return;
-				const choice = prompts.find(prompt => prompt.label === selected);
+				const choice = await pickModelPrompt(ctx, await listModelPrompts(ctx.model));
 				if (!choice) return;
 				info = requireModelPromptInfo(await loadModelPromptInfo({ provider: choice.provider, id: choice.modelId }));
 			} else {
@@ -531,7 +385,7 @@ export default function modelPromptExtension(pi: ExtensionAPI) {
 			}
 
 			if (subcommand === "show") {
-				await showModelPromptViewer(ctx, info);
+				showModelPrompt(pi, info);
 				return;
 			}
 
@@ -564,10 +418,6 @@ export default function modelPromptExtension(pi: ExtensionAPI) {
 			}
 
 			if (subcommand === "clear") {
-				if (!ctx.hasUI) {
-					throw new Error("/model-prompt clear requires interactive or RPC UI support.");
-				}
-
 				if (!info.exists) {
 					ctx.ui.notify(`No model prompt exists for ${info.label}.`, "info");
 					return;
