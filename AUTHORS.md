@@ -2,7 +2,7 @@
 
 ## Marketplace and OMP adaptation
 
-**[Sync / Syncriix](https://github.com/Syncriix)** maintains this marketplace and the OMP adaptation of Model Prompt, and wrote Strip Autonomy Push and YouTube.
+**[Sync / Syncriix](https://github.com/Syncriix)** maintains this marketplace and the OMP adaptation of Model Prompt, and wrote Strip Autonomy Push, YouTube and Switchboard.
 
 Marketplace documentation and original repository work are covered by the [root BEERWARE-MIT license](LICENSE). Model Prompt keeps its upstream MIT license; see below.
 

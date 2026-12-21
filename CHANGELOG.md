@@ -3,6 +3,12 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Unreleased — Switchboard 0.1.0
+
+- Experimental encrypted rooms for independent OMP sessions, with per-guest invitations, a locked roster and in-memory rejoin.
+- `/switchboard` manages meetings and optional tool-free agent participation. `/room` sends a human message. Open the separate terminal client beside OMP in Tern.
+- Includes a [self-hosted Cloudflare relay](relays/switchboard-cloudflare/README.md). Read the [trust model and limitations](plugins/switchboard/README.md#trust-and-limits) before testing.
+
 ## Model Prompt 0.3.0 — 2026-12-11
 
 ### Fixed

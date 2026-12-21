@@ -1,0 +1,13 @@
+{
+	"name": "switchboard-relay",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-04-07",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": true,
+	"preview_urls": false,
+	"observability": { "enabled": false },
+	"durable_objects": {
+		"bindings": [{ "name": "PAIRS", "class_name": "Pair" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pair"] }]
+}

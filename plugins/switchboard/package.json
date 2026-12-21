@@ -1,0 +1,23 @@
+{
+  "name": "@syncriix/omp-switchboard",
+  "version": "0.1.0",
+  "description": "Encrypted meeting rooms for people and their existing OMP agents.",
+  "type": "module",
+  "license": "BEERWARE-MIT",
+  "author": "Syncriix",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Syncriix/omp-plugins.git",
+    "directory": "plugins/switchboard"
+  },
+  "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/switchboard",
+  "bugs": "https://github.com/Syncriix/omp-plugins/issues",
+  "keywords": ["omp-plugin", "omp-extension", "meetings", "collaboration"],
+  "files": ["src", "LICENSE", "README.md", "SPEC.md"],
+  "omp": {
+    "extensions": ["./src/switchboard.ts"]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}
