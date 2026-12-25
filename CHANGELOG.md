@@ -3,6 +3,27 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Upstream Check 0.1.0 — 2026-12-25
+
+[`upstream-check@syncriix`](plugins/upstream-check/README.md) warns you when a session starts with an outdated checkout. It never pulls.
+
+### Added
+
+- At launch and on `/new`, compare the current branch with its upstream. The warning above the input shows missing commits and, if the branches have diverged, local commits too.
+- Ask the remote directly, even when `git status` says “up to date.” The check can download missing Git objects without changing files, refs or configuration.
+- Run the check in the background. Only the first message waits. If Git cannot verify the upstream within 10 seconds, report uncertainty instead of a stale count.
+- Use a separate extension ID, `extension-module:upstream-check`, so you can disable this plugin independently.
+
+### Known limitation
+
+- `/move` and `/cd` do not repeat the check, and the warning from the previous repository can stay on screen. Run `/new` in the destination to clear it and check again; this starts a fresh conversation. Tracked in [#2](https://github.com/Syncriix/omp-plugins/issues/2).
+
+### Compatibility
+
+- Requires Git 2.29 or newer on `PATH`.
+- Verified with OMP 19.4.11 and Git 2.56.1 on Linux. Other versions and operating systems were not runtime-tested.
+- The [plugin guide](plugins/upstream-check/README.md#next-steps) explains when to restart OMP and when to run `/new` to reload project instructions.
+
 ## Model Prompt 0.3.0 — 2026-12-11
 
 ### Fixed
@@ -105,6 +126,7 @@ omp plugin marketplace update syncriix
 omp plugin upgrade model-prompt@syncriix
 omp plugin upgrade strip-autonomy-push@syncriix
 omp plugin upgrade youtube@syncriix
+omp plugin upgrade upstream-check@syncriix
 ```
 
 Restart OMP after upgrading extension code. Editing prompt text requires only a new user prompt.
