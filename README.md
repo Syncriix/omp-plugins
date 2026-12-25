@@ -36,6 +36,7 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.0` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.0` |
+| [**upstream-check**](plugins/upstream-check/README.md) | Warn when your Git branch is behind, even if `git status` says “up to date.” Never pulls. | `0.1.0` |
 
 The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers use `plugin@syncriix`; scoped package names follow `@syncriix/omp-<plugin>`, such as `@syncriix/omp-model-prompt`.
 
@@ -55,6 +56,10 @@ OMP tells every agent that finishing the task is the only reason to stop, to act
 ### Why youtube?
 
 Raw YouTube auto-captions repeat every line two or three times inside word-timing tags, which wastes context and buries the text. This plugin fetches the subtitles in the language the video is spoken in and writes a transcript in timestamped paragraphs, so the agent can summarize, quote, and cite moments. It fetches only the transcript unless you want the video file. See the [plugin guide](plugins/youtube/README.md) for parameters and limits.
+
+### Why upstream-check?
+
+A teammate changes `AGENTS.md`. You open OMP before fetching, and the agent starts with yesterday's rules. `git status` can still say “up to date” because it only knows about your last fetch. At launch and on `/new`, `upstream-check` asks the remote and shows how far behind you are. It leaves your checkout alone. [See the warning and how to update safely](plugins/upstream-check/README.md#example).
 
 ## Manage your installation
 
@@ -93,6 +98,6 @@ See the [changelog](CHANGELOG.md) for releases and [authors](AUTHORS.md) for pro
 
 - **Original plugin:** [pi-model-prompt](https://github.com/lukemelnik/pi-model-prompt) by **Luke Melnik**, MIT licensed. Original copyright is preserved in the [plugin license](plugins/model-prompt/LICENSE).
 - **OMP port:** [Sync / Syncriix](https://github.com/Syncriix), MIT like the original, in the same [plugin license](plugins/model-prompt/LICENSE).
-- **Marketplace, strip-autonomy-push and youtube:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
+- **Marketplace, strip-autonomy-push, youtube and upstream-check:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
 
 This is an independent community marketplace, not an official OMP distribution.
