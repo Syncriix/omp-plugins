@@ -21,6 +21,17 @@
       "keywords": ["omp", "prompts", "models", "markdown"]
     },
     {
+      "name": "native-voice",
+      "source": "./plugins/native-voice",
+      "description": "Send voice notes to audio-capable models in Oh My Pi. Hold Space to send or tap F4 to review the WAV first.",
+      "version": "0.2.0",
+      "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/native-voice",
+      "repository": "https://github.com/Syncriix/omp-plugins",
+      "license": "BEERWARE-MIT",
+      "category": "productivity",
+      "keywords": ["omp", "native-audio", "voice-notes", "push-to-talk", "wav"]
+    },
+    {
       "name": "strip-autonomy-push",
       "source": "./plugins/strip-autonomy-push",
       "description": "Removes OMP's built-in keep-going/don't-ask lines from the main session's system prompt.",

@@ -3,6 +3,13 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Native Voice 0.2.0 — 2026-12-27
+
+- [Native Voice](plugins/native-voice/README.md) sends WAV attachments to the audio-capable model in the current chat, without transcription.
+- Tap **F4** or **F8** to record and again to attach. With OMP's dictation controls enabled, the composer mic also toggles recording and releasing a held **Space** sends the draft.
+- **Esc** keeps the recording on disk without attaching it. `/voice recover` restores the latest note; `/voice list` opens the session archive. Recordings stay on disk until deleted.
+- `/voice help` shows the controls available for the current setup. See [compatibility](plugins/native-voice/README.md#compatibility) before enabling push-to-talk.
+
 ## Upstream Check 0.1.0 — 2026-12-25
 
 [`upstream-check@syncriix`](plugins/upstream-check/README.md) warns you when a session starts with an outdated checkout. It never pulls.

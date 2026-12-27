@@ -1,0 +1,23 @@
+{
+  "name": "@syncriix/omp-native-voice",
+  "version": "0.2.0",
+  "description": "Send voice notes to audio-capable models in Oh My Pi. Hold Space to send or tap F4 to review the WAV first.",
+  "type": "module",
+  "license": "BEERWARE-MIT",
+  "author": "Syncriix",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Syncriix/omp-plugins.git",
+    "directory": "plugins/native-voice"
+  },
+  "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/native-voice",
+  "bugs": "https://github.com/Syncriix/omp-plugins/issues",
+  "keywords": ["omp-plugin", "omp-extension", "native-audio", "voice-notes", "push-to-talk", "wav"],
+  "files": ["src", "assets", "LICENSE", "README.md"],
+  "omp": {
+    "extensions": ["./src/index.ts"]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}
