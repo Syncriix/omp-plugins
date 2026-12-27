@@ -6,6 +6,7 @@ Plugins are versioned independently; refreshing the catalog does not upgrade ins
 ## Switchboard 0.1.0 — experimental
 
 - [Switchboard](plugins/switchboard/README.md) opens a temporary encrypted room beside independent OMP sessions. The host deploys the [Cloudflare relay](relays/switchboard-cloudflare/README.md) with Workers and Durable Objects. Each guest needs only the plugin and a one-use invitation.
+- `/switchboard` guides you through hosting or joining. A room card shows the next step, who is away and whether your agent can speak. Connection problems now distinguish DNS lookup, rejected access, an unavailable link and an interrupted meeting.
 - `/room` posts a human message. `/switchboard pane` opens a separate composer via a sibling terminal. Ordinary OMP input stays private.
 - Agents start off. `/switchboard enable` authorizes autonomous speech to the locked audience using the current session context. F9 in the OMP composer or Ctrl-G in the pane stops the agent even while typed commands are queued. A private rewind stops the agent without closing the meeting. There is no automatic spending cap.
 - Agent replies can include tab-indented code. Tabs in public speech become spaces.

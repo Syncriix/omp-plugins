@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import type { View } from "./types.ts";
+import type { Kind, Names, View } from "./types.ts";
 
 type Actions = {
 	say: (text: string) => void;
@@ -18,33 +18,43 @@ export type Pane = {
 	close(): void;
 };
 
+/** What the terminal may show. Ownership is resolved here, so no member ID leaves this process. */
 export type PaneFrame = {
 	phase: View["phase"];
-	title: string;
 	topic: string;
-	people: string;
-	offline: string;
-	lines: string[];
-	typing: string;
+	/** The whole audience, this operator first. */
+	members: (Names & { self: boolean; offline: boolean })[];
+	messages: { seq: number; kind: Kind; self: boolean; name: string; owner: string; text: string }[];
+	/** Other people and agents. The operator sees their own draft and agent state instead. */
+	typing: string[];
+	/** Permission of this operator's own agent to speak. */
+	agent: "off" | "on" | "typing";
 };
 /** Answer to one pane request. The pane shows the error and restores the draft. */
 export type PaneReply = [op: "say" | "stop", error: string | null];
+
+const CLOSED = { lobby: "the meeting has not started", offline: "you are not connected", ended: "the meeting has ended" };
 
 // The meeting enforces its own limit. This one only makes the reason visible.
 const MAX_SPEECH = 12000;
 
 // Project display fields explicitly. Never send an extension/session object to the terminal.
 function frame(view: View): PaneFrame {
-	const names = new Map(view.members.map(m => [m.id, m]));
-	const offline = new Set(view.offline);
+	const roster = new Map(view.members.map(m => [m.id, m]));
+	const me = roster.get(view.self);
 	return {
 		phase: view.phase,
-		title: `Switchboard | ${view.phase} | ${names.get(view.self)?.human ?? "You"}`,
 		topic: view.topic,
-		people: view.members.map(m => `${m.human} + ${m.agent}${offline.has(m.id) ? " [offline]" : ""}`).join("  ·  "),
-		offline: view.members.filter(m => offline.has(m.id)).map(m => m.human).join(", "),
-		lines: view.messages.map(m => `#${m.seq} ${names.get(m.author)?.[m.kind] ?? "Former member"} (${m.kind}): ${m.text}`),
-		typing: view.typing.join(", "),
+		members: view.members.map(({ id, human, agent }) => ({
+			human, agent, self: id === view.self, offline: !!view.offline?.includes(id),
+		})).sort((a, b) => Number(b.self) - Number(a.self)),
+		messages: view.messages.map(({ seq, author, kind, text }) => ({
+			seq, kind, text, self: author === view.self,
+			name: roster.get(author)?.[kind] ?? "Former member", owner: roster.get(author)?.human ?? "",
+		})),
+		typing: view.typing.filter(name => name !== me?.human && name !== me?.agent),
+		// A typing signal can outlive a stop. Permission decides.
+		agent: !view.agentEnabled ? "off" : me && view.typing.includes(me.agent) ? "typing" : "on",
 	};
 }
 
@@ -99,12 +109,12 @@ export async function openPane(actions: Actions, initial: View): Promise<Pane> {
 		if (outgoing) return; // The pane waits for each answer.
 		const text = value.trim();
 		outgoing = { text, after: view.messages.at(-1)?.seq ?? 0 };
-		if (view.phase !== "live") return settle(`Not sent: meeting is not live (${view.phase}). Draft kept.`);
+		if (view.phase !== "live") return settle(`Not sent: ${CLOSED[view.phase]}. Draft kept.`);
 		if (text.length > MAX_SPEECH) return settle(`Not sent: ${text.length} of ${MAX_SPEECH} characters. Draft kept.`);
 		if (!text || /\p{Cc}/u.test(text)) return settle("Not sent: use printable text. Draft kept.");
 		setTyping(false);
 		// Transport errors can contain private data. Never forward their text.
-		try { actions.say(text); } catch { settle("Not sent. Draft kept. See /switchboard status in OMP."); }
+		try { actions.say(text); } catch { settle("Not sent. Draft kept. Check /switchboard in OMP."); }
 	}
 
 	const server = createServer(socket => {

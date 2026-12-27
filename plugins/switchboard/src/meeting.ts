@@ -1,4 +1,4 @@
-import { channel, freshId, parseInvite, relayOrigin, type Channel, type Dial } from "./channel.ts";
+import { channel, freshId, parseInvite, relayOrigin, type Channel, type Dial, type LinkProblem } from "./channel.ts";
 import type { Kind, Member, Message, Names, View } from "./types.ts";
 
 type Host = { relay: string; token: string; topic: string };
@@ -9,17 +9,38 @@ type LinkState = "connecting" | "waiting" | "connected" | "lost";
 type Peer = {
 	link: Channel;
 	state: LinkState;
+	problem?: LinkProblem;
 	candidate?: Member;
 	admitted: boolean;
 };
-type Events = { update(view: View): void; notice(message: string): void };
+type Events = {
+	update(view: View): void;
+	/** A persistent room view can replace routine notices, never delivery warnings. */
+	notice(message: string, covered?: boolean): void;
+};
+
+/** Only locally authored guidance can cross into an operator dialog. */
+export class InputError extends Error {
+	override name = "InputError";
+}
+
+const connectionNotice: Record<LinkProblem, string> = {
+	dns: "DNS couldn’t find the relay. Check your connection, then reconnect.",
+	refused: "The relay refused the connection. Check the host configuration.",
+	missing: "No host is listening on this link. Check with the host before retrying.",
+	busy: "This link is in use. Wait for the previous connection to close.",
+	unavailable: "Couldn’t reach the relay. Check the address and try again.",
+	closed: "Relay connection lost. Reconnect to resume.",
+	invalid: "The link failed verification. Check the invitation with the other operator.",
+	send: "Delivery interrupted. Reconnect and check the transcript.",
+};
 
 // Names are labels, never authority. Keep terminal controls and confusing
 // multi-line speaker labels out of every renderer, not just the OMP widget.
 function text(input: unknown, size: number, multiline = false) {
 	if (typeof input !== "string" || !input.trim() || input.length > size ||
 		/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(multiline ? input.replaceAll("\n", "") : input)) {
-		throw new Error(`Expected printable text (1–${size} characters)`);
+		throw new InputError(`Use 1–${size.toLocaleString("en-US")} printable characters${multiline ? "" : " on one line"}.`);
 	}
 	return input.trim();
 }
@@ -32,9 +53,13 @@ function member(id: unknown, names: unknown): Member {
 	return { id, human: text(names.human, 48), agent: text(names.agent, 48) };
 }
 function checkRoster(members: Member[]) {
-	const labels = members.flatMap(m => [m.human, m.agent].map(s => s.normalize("NFKC").toLowerCase()));
+	// Invisible formatting must not create a second seat that looks identical.
+	// Keep the original spelling in the transcript and on screen.
+	const labels = members.flatMap(m => [m.human, m.agent].map(s =>
+		s.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim().toLowerCase()));
+	if (labels.includes("")) throw new InputError("Give each person and agent a visible name.");
 	if (new Set(labels).size !== labels.length || new Set(members.map(m => m.id)).size !== members.length) {
-		throw new Error("Choose distinct human and agent names");
+		throw new InputError("Choose a different name for each person and agent in the room.");
 	}
 }
 function kindOf(input: unknown): Kind {
@@ -50,6 +75,7 @@ function absentees(input: unknown, members: Member[]) {
  * Guest identity comes from its admitted channel, never the author in a payload. */
 export class Meeting {
 	readonly self: Member;
+	readonly relayHost: string;
 	readonly host?: Host;
 	private events: Events;
 	private dial?: Dial;
@@ -69,17 +95,21 @@ export class Meeting {
 	constructor(names: Names, options: Host | Guest, events: Events, dial?: Dial) {
 		this.events = events;
 		this.dial = dial;
-		this.self = member("invite" in options ? parseInvite(options.invite).route : freshId(), names);
-		this.members = [this.self];
-		checkRoster(this.members);
 		if ("invite" in options) {
+			const invitation = parseInvite(options.invite);
+			this.self = member(invitation.route, names);
+			this.relayHost = new URL(invitation.relay).host;
 			this.topic = "Awaiting admission";
-			this.addPeer(options);
 		} else {
+			this.self = member(freshId(), names);
 			if (!/^[0-9a-f]{64}$/.test(options.token)) throw new Error("Invalid host token");
 			this.topic = text(options.topic, 512);
 			this.host = { ...options, relay: relayOrigin(options.relay) };
+			this.relayHost = new URL(this.host.relay).host;
 		}
+		this.members = [this.self];
+		checkRoster(this.members);
+		if ("invite" in options) this.addPeer(options);
 	}
 
 	get inLobby() { return !this.live && !this.ended; }
@@ -102,7 +132,7 @@ export class Meeting {
 		return [...this.peers.values()].map(p => ({
 			id: p.link.id, fingerprint: p.link.fingerprint, candidate: p.candidate,
 			invitation: p.state === "waiting" ? p.link.invitation : undefined, admitted: p.admitted,
-			online: p.state === "connected", state: p.state,
+			online: p.state === "connected", state: p.state, problem: p.problem,
 		}));
 	}
 
@@ -111,15 +141,15 @@ export class Meeting {
 	private update() {
 		try { this.events.update(this.view); } catch {}
 	}
-	private notice(message: string) {
-		try { this.events.notice(message); } catch {}
+	private notice(message: string, covered = false) {
+		try { this.events.notice(message, covered); } catch {}
 	}
 
 	private addPeer(options: Host | Guest) {
 		const link = channel(options, {
 			ready: () => {
 				peer.state = "waiting";
-				if (link.invitation) this.notice("Invitation ready. Use /switchboard links to copy it privately.");
+				if (link.invitation) this.notice("Invitation ready.", true);
 				this.update();
 			},
 			connected: () => link.send({ type: "hello", names: this.self, through: this.messages.length }),
@@ -128,10 +158,11 @@ export class Meeting {
 				if (this.host) this.fromGuest(peer, data);
 				else this.fromHost(peer, data);
 			},
-			disconnected: (reason, listening) => {
+			disconnected: problem => {
 				if (this.ended) return;
 				const left = peer.admitted && peer.state === "connected";
-				peer.state = listening ? "waiting" : "lost";
+				peer.state = problem ? "lost" : "waiting";
+				peer.problem = problem;
 				this.syncing = undefined;
 				if (this.host) {
 					this.quiet([link.id]);
@@ -139,27 +170,26 @@ export class Meeting {
 				} else this.clearTyping();
 				this.update();
 				const unsure = this.unconfirmed.length ? " A sent message is unconfirmed; reconnect to check it." : "";
-				this.notice(`${reason}. ${listening ? "Waiting for rejoin." : "Use /switchboard reconnect."}${unsure}`);
+				const message = problem ? connectionNotice[problem] : "Guest disconnected. Their place is reserved.";
+				this.notice(message + unsure, !unsure);
 			},
 		}, this.dial);
 		const peer: Peer = { link, state: "connecting", admitted: false };
 		this.peers.set(link.id, peer);
-		try { link.connect(); } catch {
-			this.peers.delete(link.id);
-			throw new Error("Could not open relay connection");
-		}
+		link.connect();
 	}
 
 	invite() {
-		if (!this.host || !this.inLobby) throw new Error("Invitations require a host in the lobby");
+		if (!this.host || !this.inLobby) throw new InputError("Only the host can invite guests, and only before the meeting starts.");
 		this.addPeer(this.host);
+		this.update();
 	}
 
 	decide(id: string, admit: boolean) {
 		const peer = this.peers.get(id);
-		if (!this.host || !peer || !this.inLobby) throw new Error("No such lobby link");
+		if (!this.host || !peer || !this.inLobby) throw new InputError("That invitation is no longer available.");
 		if (admit) {
-			if (peer.state !== "connected" || !peer.candidate || peer.admitted) throw new Error("Guest not pending");
+			if (peer.state !== "connected" || !peer.candidate || peer.admitted) throw new InputError("That guest is no longer waiting for admission.");
 			const members = [...this.members, peer.candidate];
 			checkRoster(members);
 			this.members = members;
@@ -174,9 +204,9 @@ export class Meeting {
 	}
 
 	start() {
-		if (!this.host || !this.inLobby || this.members.length < 2) throw new Error("Admit a guest before starting");
+		if (!this.host || !this.inLobby || this.members.length < 2) throw new InputError("Admit a guest before starting the meeting.");
 		for (const p of this.peers.values()) {
-			if (p.admitted && p.state !== "connected") throw new Error("Wait for admitted guests to reconnect or revoke their links");
+			if (p.admitted && p.state !== "connected") throw new InputError("Wait for the absent guests to reconnect or revoke their invitations.");
 		}
 		for (const [id, p] of this.peers) {
 			if (!p.admitted) this.decide(id, false);
@@ -222,7 +252,7 @@ export class Meeting {
 				this.sharePresence();
 			} else {
 				p.link.send({ type: "pending" });
-				this.notice("New guest. Check /switchboard admit before allowing access.");
+				this.notice("New guest waiting for verification.", true);
 			}
 			this.update();
 			return;
@@ -238,7 +268,7 @@ export class Meeting {
 		if (data.type === "end") return this.close();
 		if (data.type === "pending" && !p.admitted) {
 			p.state = "connected";
-			this.notice(`Compare with the host: ${p.link.fingerprint}`);
+			this.notice(`Compare with the host: ${p.link.fingerprint}`, true);
 		} else if (data.type === "roster") {
 			if (typeof data.live !== "boolean" || !Array.isArray(data.members) || typeof data.through !== "number" ||
 				!Number.isSafeInteger(data.through) || data.through < this.messages.length) throw new Error("Invalid roster");
@@ -295,7 +325,7 @@ export class Meeting {
 	}
 
 	say(kind: Kind, body: string) {
-		if (this.view.phase !== "live") throw new Error("Room is not live");
+		if (this.view.phase !== "live") throw new InputError("The meeting isn’t live. Check the room before sending.");
 		const message = text(body, 12000, true);
 		if (this.host) this.commit(this.self, kind, message);
 		else {
@@ -338,14 +368,12 @@ export class Meeting {
 	}
 
 	reconnect() {
-		if (this.ended) throw new Error("Meeting ended");
+		if (this.ended) throw new InputError("This meeting has ended. Start a new room to continue.");
 		for (const peer of this.peers.values()) {
 			if (peer.state === "waiting" || peer.state === "connected") continue;
 			peer.state = "connecting";
-			try { peer.link.connect(); } catch {
-				peer.state = "lost";
-				this.notice("Could not open relay connection. Use /switchboard reconnect.");
-			}
+			peer.problem = undefined;
+			peer.link.connect();
 		}
 		this.update();
 	}

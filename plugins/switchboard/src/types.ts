@@ -13,4 +13,6 @@ export type View = {
 	typing: string[];
 	/** Admitted guests known to be disconnected, by member ID. The audience stays locked. */
 	offline?: string[];
+	/** Local display state only, never sent to a peer. */
+	agentEnabled?: boolean;
 };

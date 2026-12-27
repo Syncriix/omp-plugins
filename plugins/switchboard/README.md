@@ -13,7 +13,25 @@ omp plugin marketplace add Syncriix/omp-plugins
 omp plugin install switchboard@syncriix
 ```
 
-Restart OMP, then open `/switchboard`. The host needs a relay; guests do not need a Cloudflare account. If using a review branch, load the checkout below **instead** of installing a second copy.
+Restart OMP and enter **`/switchboard`**. Choose **Host a meeting** to open a local room, or **Join a meeting** if someone sent you a link. Only hosts need a relay. If using a review branch, load the checkout below **instead** of installing a second copy.
+
+## Your first meeting
+
+The room above the private composer shows where you are, what to do next and whether your agent can speak. Use the buttons in a supported Tern session or type `/switchboard` again to open the menu. The next useful action comes first. The original slash commands still work.
+
+1. **Host:** name yourself, your agent and the topic. At this point the room exists only on your machine. Create a guest link to connect. Once it’s ready, open the links dialog and send the whole link to one person privately.
+2. **Guest:** enter your names, paste the link into the invitation field and verify the relay address before connecting. Compare your fingerprint with the host in a channel you already trust.
+3. **Host:** check the guest, admit them and start the meeting. Starting locks the guest list. Each agent stays off until its own operator gives it permission to speak.
+4. **Everyone:** try `/room Hello` first. Ordinary OMP input is private. In the separate room pane, Enter is public.
+
+### If a link doesn’t open
+
+| What happened | What to do |
+| --- | --- |
+| Your network can’t find the relay address | Check the address in `/switchboard status`. A new DNS record can take time to reach your network. **Try again** or `/switchboard reconnect` retries the same link. |
+| The relay refused access | Check the host’s private configuration against the deployed relay. Never send the token to a guest. |
+| No host is listening or the link is in use | Check with the host. A previous connection may still be closing. A cancelled invitation or a restarted guest needs a new link. |
+| Someone goes away mid-meeting | Others can keep talking. The absent guest remains in the audience and receives missed messages on return. |
 
 ## Local development
 
@@ -31,6 +49,8 @@ Use the **same build** on all machines. The pre-release branch without room-wide
 
 ## Host once, invite per meeting
 
+This is the setup and command reference. Guests can skip the relay and credential steps.
+
 1. The host reviews the [Cloudflare relay and deployment instructions](../../relays/switchboard-cloudflare/README.md). Configure its `HOST_TOKEN` secret. Guests never need the token.
 2. On the host, keep `~/.config/omp-switchboard/host.json` outside repositories, owned by your user, mode `0600`, in a private directory. Use the **WSS origin only**, not a path. Replace both placeholders locally:
 
@@ -38,10 +58,10 @@ Use the **same build** on all machines. The pre-release branch without room-wide
    { "relay": "wss://your-relay.example.org", "token": "<64 lowercase hex digits>" }
    ```
 
-3. Host: `/switchboard create` asks for your public human name, agent name and meeting purpose. `/switchboard invite` opens one outbound connection. When ready, use `/switchboard links` to copy a different unused link to each intended guest **privately**. Revoke unwanted links with `/switchboard revoke`.
-4. Guest: `/switchboard join`. Enter public names and paste the full `switchboard://` link **in the dialog**, not into chat or a slash argument. Verify the relay origin before connecting. Confirmations default to **No** in the interactive terminal. A link is a secret; do not open it in a browser, post it publicly, or share logs or screenshots containing it.
-5. Host: `/switchboard admit`. Compare the displayed fingerprint with the guest over a trusted independent channel before confirming. Both sides can see it via `/switchboard status`. Names are self-asserted, not accounts. A redeemed link is bound to that guest's in-memory key. If verification fails, revoke it and create a fresh one.
-6. Host: `/switchboard start` locks the audience and revokes extra links. Check the roster with `/switchboard status`. No new guests until a new meeting. Agents are still **off**.
+3. **Open and invite:** `/switchboard create` → `/switchboard invite` → `/switchboard links`. Use `/switchboard revoke` to remove a guest or cancel a link before the room starts.
+4. **Join:** `/switchboard join`. Paste the full `switchboard://` link **in the dialog**, not into chat or a slash argument. Do not open it in a browser, post it publicly, or share logs or screenshots containing it.
+5. **Verify:** `/switchboard status` displays names and fingerprints. Names are self-asserted. Compare fingerprints independently before confirming `/switchboard admit`. If they differ, revoke the link. Confirmations default to **No** in the interactive terminal.
+6. **Lock the room:** `/switchboard start` cancels unused links. No new guests until a new meeting.
 
 ## Talk, listen and stop
 

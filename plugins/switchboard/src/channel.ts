@@ -33,11 +33,31 @@ export interface Channel {
 }
 const dialWebSocket: Dial = (url, protocols) => new WebSocket(url, protocols);
 
+/** Stable, display-safe categories. Socket messages and close reasons can contain secrets. */
+export type LinkProblem = "dns" | "refused" | "missing" | "busy" | "unavailable" | "closed" | "invalid" | "send";
+
+function openingProblem(error: unknown): LinkProblem {
+	if (!error || typeof error !== "object") return "unavailable";
+	const cause = "cause" in error && error.cause ? error.cause : error;
+	if (typeof cause === "object" && "code" in cause &&
+		(cause.code === "ENOTFOUND" || cause.code === "DNS_ENOTFOUND" || cause.code === "EAI_AGAIN")) return "dns";
+	// Bun 1.4 reports rejected upgrades only in the exception text, alongside
+	// the private URL. Recognize its status suffix, never return the text.
+	const message = "message" in error && typeof error.message === "string" ? error.message : "";
+	switch (/Expected 101 status code: (\d{3})$/.exec(message)?.[1]) {
+		case "403": return "refused";
+		case "404": return "missing";
+		case "409": return "busy";
+		default: return "unavailable";
+	}
+}
+
 type Events = {
 	ready(): void;
 	connected(): void;
 	message(data: unknown): void;
-	disconnected(reason: string, listening: boolean): void;
+	/** No problem means our host socket is still listening for a returning guest. */
+	disconnected(problem?: LinkProblem): void;
 };
 
 // Both ends contribute fresh randomness on each pairing. Session keys are
@@ -87,9 +107,9 @@ export function channel(settings: { relay: string; token: string } | { invite: s
 		socket = tx = rx = undefined;
 		old?.close();
 	}
-	function fail(reason: string) {
+	function fail(problem: LinkProblem) {
 		close();
-		events.disconnected(reason, false);
+		events.disconnected(problem);
 	}
 	function establish(remote: string, otherNonce: string) {
 		const master = ec.computeSecret(Buffer.from(remote, "hex"));
@@ -108,7 +128,7 @@ export function channel(settings: { relay: string; token: string } | { invite: s
 		if (host && frame === "waiting" && (state === "open" || state === "handshake")) {
 			tx = rx = undefined;
 			state = "waiting";
-			return events.disconnected("Guest disconnected", true);
+			return events.disconnected();
 		}
 		if (frame === "paired" && state === (host ? "waiting" : "connecting")) {
 			state = "handshake";
@@ -150,19 +170,30 @@ export function channel(settings: { relay: string; token: string } | { invite: s
 		connect() {
 			close();
 			state = "connecting";
-			const ws = dial(url, [VERSION, host ? `host.${settings.token}` : "guest"]);
+			let ws: Socket;
+			try {
+				ws = dial(url, [VERSION, host ? `host.${settings.token}` : "guest"]);
+			} catch (error) {
+				return fail(openingProblem(error));
+			}
 			socket = ws;
-			ws.onclose = ws.onerror = () => { if (socket === ws) fail("Relay disconnected"); };
+			ws.onerror = event => {
+				if (socket !== ws) return;
+				fail(state === "connecting" ? openingProblem("error" in event ? event.error : event) : "closed");
+			};
+			ws.onclose = () => {
+				if (socket === ws) fail(state === "connecting" ? "unavailable" : "closed");
+			};
 			ws.onmessage = event => {
 				if (socket !== ws) return;
-				try { receive(event.data); } catch { fail("Invalid meeting data; connection closed"); }
+				try { receive(event.data); } catch { fail("invalid"); }
 			};
 		},
 		send(data: unknown) {
 			if (!socket || !tx) throw new Error("Not connected");
 			const plain = JSON.stringify(data);
 			if (Buffer.byteLength(plain) > 98000) throw new Error("Frame too large");
-			try { socket.send(`E.${tx.seal(plain)}`); } catch { fail("Could not send; reconnect"); }
+			try { socket.send(`E.${tx.seal(plain)}`); } catch { fail("send"); }
 		},
 		close,
 	};
