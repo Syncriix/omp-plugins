@@ -34,6 +34,8 @@ function transcript(view: View) {
 }
 
 type Session = {
+	/** OMP session that owns the room and the agent's permission. */
+	sessionId: string;
 	room: Meeting;
 	discussion: Discussion;
 	pane?: Pane;
@@ -53,7 +55,7 @@ function bind(ctx: ExtensionCommandContext, room: Meeting): Session {
 	const ui = ctx.ui;
 	const sessionId = ctx.sessionManager.getSessionId();
 	const session: Session = {
-		room, guidance: "", audit: [], unsent: "", consent: new AbortController(),
+		sessionId, room, guidance: "", audit: [], unsent: "", consent: new AbortController(),
 		discussion: createDiscussion({
 			get extra() { return session.guidance; },
 			audit(through) {
@@ -125,14 +127,20 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		active = undefined;
 		old?.dispose();
 	}
-	function teardown(_event: unknown, ctx: ExtensionContext) {
-		if (ctx.agent.kind === "main") clear();
+	// Rewind, edit, retry, context reset and reload keep OMP's session ID. The room and what the
+	// operator typed stay, but the agent's private context changed, so it needs new approval.
+	function transition(_event: unknown, ctx: ExtensionContext) {
+		if (ctx.agent.kind !== "main") return;
+		if (active?.sessionId === ctx.sessionManager.getSessionId()) active.stop();
+		else clear();
 	}
-	pi.on("session_switch", teardown);
-	pi.on("session_branch", teardown);
-	pi.on("session_tree", teardown);
-	pi.on("session_clear", teardown);
-	pi.on("session_shutdown", teardown);
+	pi.on("session_switch", transition);
+	pi.on("session_branch", transition);
+	pi.on("session_tree", transition);
+	pi.on("session_clear", transition);
+	pi.on("session_shutdown", (_event, ctx) => {
+		if (ctx.agent.kind === "main") clear();
+	});
 
 	async function command(action: string, ctx: ExtensionCommandContext, speech?: string) {
 		if (!ctx.hasUI || ctx.agent.kind !== "main") return;
@@ -233,7 +241,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			}
 			case "enable": {
 				if (view.phase !== "live" || !ctx.runEphemeralTurn) return ui.notify("Requires a live meeting and OMP side turns.", "warning");
-				const warning = `${audience(view)}\n\nAllow ${room.self.agent} to speak freely to this audience? The provider gets your existing private context. The agent may disclose it. Tool-free requests have no spending cap. /switchboard stop revokes permission.`;
+				const warning = `${audience(view)}\n\nAllow ${room.self.agent} to speak freely to this audience? The provider gets your existing private context. The agent may disclose it. Tool-free requests have no spending cap. F9 in OMP's composer or Ctrl-G in the pane revokes permission at once. /switchboard stop also does, but waits if OMP is compacting.`;
 				const { signal } = s.consent;
 				const approved = await confirm("Enable autonomous speech for this meeting?", warning, signal);
 				if (signal.aborted) return ui.notify("Approval withdrawn: your agent was stopped, or the meeting or OMP session changed. The agent is off.", "warning");
@@ -303,6 +311,11 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	pi.registerCommand("room", {
 		description: "Publish a complete human message to your live Switchboard room",
 		handler: (args, ctx) => handle("say", ctx, args),
+	});
+	// OMP queues a typed command until compaction ends. A shortcut runs at once.
+	pi.registerShortcut("f9", {
+		description: "Stop your Switchboard agent immediately",
+		handler: () => active?.stop(),
 	});
 }
 

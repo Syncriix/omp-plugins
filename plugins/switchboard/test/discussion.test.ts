@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises"; // Lets an unhandled rejection surface in its test.
 import { createDiscussion, type DiscussionTurn } from "../src/discussion.ts";
+import { Meeting } from "../src/meeting.ts";
 import type { Kind, View } from "../src/types.ts";
+import { config, loopback } from "./loopback.ts";
 
 const live: View = {
 	phase: "live", topic: "Design", self: "local",
@@ -181,6 +183,44 @@ test("typing recognizes the speech marker after leading whitespace that OMP trim
 	assert.deepEqual(published, ["Reply"]);
 });
 
+test("a real room receives tabs in speech as spaces, but other control characters still stop the agent", async t => {
+	const wire = loopback();
+	const { discussion, calls, tick, errors } = setup(t, undefined, {
+		publish: text => guest.say("agent", text),
+		typing: active => guest.setTyping("agent", active),
+	});
+	const host = new Meeting({ human: "Host", agent: "Quill" }, { ...config, topic: "Design" }, { update() {}, notice() {} }, wire.dial);
+	host.invite();
+	wire.flush();
+	const guest: Meeting = new Meeting({ human: "Guest", agent: "Brush" }, { invite: host.connections[0].invitation! },
+		{ update: view => discussion.update(view), notice() {} }, wire.dial);
+	wire.flush();
+	host.decide(guest.self.id, true);
+	host.start();
+	wire.flush();
+	discussion.enable();
+	async function answer(reply: string) {
+		host.say("human", "Question");
+		wire.flush();
+		tick();
+		calls.at(-1)!.onTextDelta(reply);
+		calls.at(-1)!.finish(reply);
+		await settle();
+		wire.flush();
+		assert.deepEqual(guest.view.messages, host.view.messages);
+		return host.view.messages.map(message => message.text);
+	}
+
+	const spoken = ["Question", "foo bar\nif x:\n if y:\n  go()"];
+	assert.deepEqual(await answer("SAY\nfoo\tbar\nif x:\n\tif y:\n\t\tgo()"), spoken);
+	assert.equal(discussion.enabled, true);
+	assert.deepEqual(errors, []);
+
+	assert.deepEqual(await answer("SAY\nfoo\x1b[31m\tbar"), [...spoken, "Question"]);
+	assert.equal(discussion.enabled, false);
+	assert.equal(errors.length, 1);
+});
+
 test("another guest's dropped link neither revokes consent nor triggers a turn", t => {
 	const { discussion, calls, tick } = setup(t);
 	const question = say(live, "Question");
@@ -241,6 +281,7 @@ const failures = {
 	"raw text": "private draft",
 	"extra text after PASS": "PASS\nprivate",
 	"invalid marker": "SAY: private",
+	"tab after the marker": "SAY\t\nprivate",
 	"empty speech": "SAY\n  ",
 	"provider error": new Error("private"),
 };

@@ -132,7 +132,7 @@ export async function openPane(actions: Actions, initial: View): Promise<Pane> {
 					actions.stop();
 					reply("stop", null);
 				} catch {
-					reply("stop", "Stop failed. Use /switchboard stop in OMP.");
+					reply("stop", "Stop failed. Press F9 in the OMP composer.");
 				}
 			}
 			if (request.length !== 2) return;

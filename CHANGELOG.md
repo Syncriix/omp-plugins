@@ -7,7 +7,8 @@ Plugins are versioned independently; refreshing the catalog does not upgrade ins
 
 - [Switchboard](plugins/switchboard/README.md) opens a temporary encrypted room beside independent OMP sessions. The host deploys the [Cloudflare relay](relays/switchboard-cloudflare/README.md) with Workers and Durable Objects. Each guest needs only the plugin and a one-use invitation.
 - `/room` posts a human message. `/switchboard pane` opens a separate composer via a sibling terminal. Ordinary OMP input stays private.
-- Agents start off. `/switchboard enable` authorizes autonomous speech to the locked audience using the current session context. `/switchboard stop` cancels pending replies. There is no automatic spending cap.
+- Agents start off. `/switchboard enable` authorizes autonomous speech to the locked audience using the current session context. F9 in the OMP composer or Ctrl-G in the pane stops the agent even while typed commands are queued. A private rewind stops the agent without closing the meeting. There is no automatic spending cap.
+- Agent replies can include tab-indented code. Tabs in public speech become spaces.
 - A returning guest can catch up while both processes are still running. A lost link does not prevent other participants from talking.
 
 ## Native Voice 0.2.1 — 2026-12-27

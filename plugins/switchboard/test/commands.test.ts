@@ -15,6 +15,7 @@ type AuditedTurn = DiscussionTurn & {
 function operator(dial: Dial) {
 	const events = new Map();
 	const commands = new Map();
+	const shortcuts = new Map();
 	const answers: string[] = [];
 	const warnings: string[] = [];
 	const confirmations: string[] = [];
@@ -64,6 +65,7 @@ function operator(dial: Dial) {
 	registerSwitchboard({
 		on(event: string, listener: unknown) { events.set(event, listener); },
 		registerCommand(name: string, value: unknown) { commands.set(name, value); },
+		registerShortcut(key: string, value: unknown) { shortcuts.set(key, value); },
 	} as ExtensionAPI, dial, () => config);
 	return {
 		ctx, turns, warnings, confirmations, hold,
@@ -74,7 +76,12 @@ function operator(dial: Dial) {
 			await commands.get("switchboard").handler(action, ctx as unknown as ExtensionCommandContext);
 		},
 		say: (text: string) => commands.get("room").handler(text, ctx),
-		event: (event: string) => events.get(event)({}, ctx),
+		press: (key: string) => shortcuts.get(key).handler(ctx),
+		/** OMP updates the session ID before it announces a switch or branch. */
+		event(event: string, sessionId = ctx.sessionManager.getSessionId()) {
+			ctx.sessionManager.getSessionId = () => sessionId;
+			events.get(event)({}, ctx);
+		},
 	};
 }
 
@@ -172,7 +179,7 @@ test("operator approval is local, autonomous drafts are private, revoked and ses
 	await host.say("One more");
 	flush();
 	t.mock.timers.tick(500);
-	guest.event("session_switch");
+	guest.event("session_switch", "another-session");
 	assert.ok(guest.turns[2].request.signal.aborted);
 	guest.turns[2].answer("SAY\nWrong session");
 	await Promise.resolve();
@@ -224,7 +231,7 @@ test("Ctrl-G or a lost link stops only the agent: an open message, brief, reconn
 	assert.deepEqual(guest.warnings, []);
 });
 
-type Operator = { command(action: string): Promise<void>; event(name: string): void; readonly widget: string };
+type Operator = { command(action: string): Promise<void>; event(name: string, sessionId?: string): void; press(key: string): void; readonly widget: string };
 type Meeting = { host: Operator; guest: Operator; guests: Socket[]; flush(): void };
 const interruptions: Record<string, (meeting: Meeting) => unknown> = {
 	"stopping the agent": ({ guest }) => guest.command("stop"),
@@ -239,7 +246,8 @@ const interruptions: Record<string, (meeting: Meeting) => unknown> = {
 		await host.command("leave");
 		flush();
 	},
-	"a session switch": ({ guest }) => guest.event("session_switch"),
+	"a session switch": ({ guest }) => guest.event("session_switch", "another-session"),
+	"rewinding the same session": ({ guest }) => guest.event("session_tree"),
 };
 for (const [name, interrupt] of Object.entries(interruptions)) {
 	test(`${name} withdraws an approval that is still on screen`, async t => {
@@ -260,6 +268,59 @@ for (const [name, interrupt] of Object.entries(interruptions)) {
 		assert.equal(guest.turns.length, 0);
 	});
 }
+
+const interrupted: Record<string, (guest: Operator) => void> = {
+	"F9": guest => guest.press("f9"),
+	"a rewind, edit or retry": guest => guest.event("session_tree"),
+	"a context reset": guest => guest.event("session_clear"),
+	"a session reload": guest => guest.event("session_switch"),
+};
+for (const [name, interrupt] of Object.entries(interrupted)) {
+	test(`${name} stops the agent at once but keeps the room and an open message`, async t => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const { host, guest, flush } = await meet();
+		await guest.command("enable");
+		await host.say("Thoughts?");
+		flush();
+		t.mock.timers.tick(500);
+		const [{ request, answer }] = guest.turns;
+		request.onTextDelta("SAY\nOld context");
+		const submit = guest.hold("editor");
+		const saying = guest.command("say");
+		interrupt(guest);
+		assert.ok(request.signal.aborted);
+		assert.match(guest.widget, /· live · Lily off/);
+		answer("SAY\nOld context");
+		submit("Human point");
+		await saying;
+		flush();
+		assert.match(host.widget, /· live ·.*\n#2 South: "Human point"$/);
+		await host.say("Anyone there?");
+		flush();
+		t.mock.timers.tick(1000);
+		assert.equal(guest.turns.length, 1);
+		await guest.command("enable");
+		await host.say("Welcome back");
+		flush();
+		t.mock.timers.tick(500);
+		assert.equal(guest.turns.length, 2);
+		assert.deepEqual(guest.warnings, []);
+	});
+}
+
+test("another OMP session or a shutdown closes the room; F9 without a room does nothing", async () => {
+	for (const [event, sessionId] of [
+		["session_switch", "another-session"], ["session_branch", "another-session"], ["session_shutdown", undefined],
+	] as const) {
+		const { host, guest, flush } = await meet();
+		guest.event(event, sessionId);
+		flush();
+		assert.equal(guest.widget, "");
+		assert.match(host.widget, /\nDisconnected: South \+ Lily$/);
+		guest.press("f9");
+		assert.equal(guest.widget, "");
+	}
+});
 
 test("a cancelled or stale message is never posted; one that failed is offered again", async () => {
 	const { host, guest, guests, flush } = await meet();

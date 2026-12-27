@@ -112,7 +112,8 @@ export function createDiscussion(options: Options): Discussion {
 			if (signal.aborted || replyText === "PASS") return;
 			const speech = replyText.slice(SAY.length).trim();
 			if (!replyText.startsWith(SAY) || !speech) return fail();
-			options.publish(speech);
+			// The room rejects tabs. One space each keeps the length, as in the pane's draft.
+			options.publish(speech.replaceAll("\t", " "));
 		} catch {
 			if (!signal.aborted) fail();
 		} finally {
