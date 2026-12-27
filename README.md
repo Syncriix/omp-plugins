@@ -34,7 +34,7 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | Plugin | What it does | Version |
 | --- | --- | --- |
 | [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.0` |
-| [**native-voice**](plugins/native-voice/README.md) | Send the recording itself to an audio-capable model. Hold Space to send or tap F4 to review first. | `0.2.1` |
+| [**native-voice**](plugins/native-voice/README.md) | Send a WAV to an audio-capable model. Hear when the mic is ready or muted. Hold Space to send or tap F4 to review. | `0.3.0` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.0` |
 | [**upstream-check**](plugins/upstream-check/README.md) | Warn when your Git branch is behind, even if `git status` says “up to date.” Never pulls. | `0.1.0` |
@@ -52,7 +52,7 @@ This is a native OMP port of [Luke Melnik's pi-model-prompt](https://github.com/
 
 ### Why native-voice?
 
-Say “that went well” twice, once sincerely and once sarcastically. A transcript can look identical. Native Voice sends the WAV to the model in your current chat, so it gets the timing and delivery too. Start with **F4** to review before sending. [Controls, recovery and local storage](plugins/native-voice/README.md#controls).
+Say “that went well” twice, once sincerely and once sarcastically. A transcript can look identical. Native Voice sends the WAV to the model in your current chat, so it gets the timing and delivery too. Start with **F4** and wait for the soft rising “pa-dink”. [Hear what the cues mean](plugins/native-voice/README.md#ready-sound-and-mute-alarms) or [review the controls](plugins/native-voice/README.md#controls).
 
 ### Why strip-autonomy-push?
 

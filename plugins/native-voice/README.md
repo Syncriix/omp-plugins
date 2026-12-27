@@ -6,7 +6,7 @@
 
 ![A waveform with three controls: hold Space and release to send, tap F4 to record for review, or press Esc to keep the recording for later.](assets/native-voice.svg)
 
-[Install](#install) · [Controls](#controls) · [Recover a note](#recover-a-note) · [Privacy](#privacy-and-storage) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Controls](#controls) · [Sounds](#ready-sound-and-mute-alarms) · [Recover a note](#recover-a-note) · [Privacy](#privacy-and-storage) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -28,7 +28,7 @@ Already added the marketplace? Use `omp plugin marketplace update syncriix` inst
 ### Try it without sending anything
 
 1. In the main chat, run `/voice help` to check the selected model and controls.
-2. Tap <kbd>F4</kbd>. Wait for the recording indicator, then say a few words.
+2. Tap <kbd>F4</kbd>. Wait for the soft rising **“pa-dink”**, then say a few words.
 3. Tap <kbd>F4</kbd> again. Look for an **audio attachment** in the draft, not a transcript.
 4. Add text, record another clip, or remove the attachment. Nothing goes to the model until you send.
 
@@ -40,7 +40,7 @@ For example, type *“Which word did I emphasize differently?”* and attach two
 | --- | --- | --- |
 | Review first | Tap <kbd>F4</kbd> or <kbd>F8</kbd>, speak, then tap again | Attaches a note to the draft. <kbd>Enter</kbd> sends it. |
 | Record hands-free | Click the **mic beside Send**, then click again | Same as F4. This is the on-screen mic, not a headset button. |
-| Send a quick thought | Hold <kbd>Space</kbd>, wait for the indicator, speak, then release | Sends the recording **and the current draft**. A normal tap still types a space. |
+| Send a quick thought | Hold <kbd>Space</kbd>, wait for the ready sound, speak, then release | Sends the recording **and the current draft**. A normal tap still types a space. |
 | Keep it for later | Press <kbd>Esc</kbd> while recording | Stops and saves any captured audio without attaching or sending it. |
 
 ### Enable Space and the mic button
@@ -53,7 +53,23 @@ omp config set stt.enabled true
 
 On a supported setup, Native Voice uses those gestures for audio instead of dictation in the main composer. With a text-only model, OMP keeps its normal dictation behavior. If you prefer to review every note, stick to F4 or F8.
 
-**Watch for “No mic signal · Check mute.”** It appears beside the controls after about a second without enough sound and clears when sound returns. The plugin can’t unmute a microphone for you. If your headset filters out background noise, the warning can also appear while you pause to think.
+### Ready sound and mute alarms
+
+**Wait for the soft rising “pa-dink” before you speak.** It plays once per recording: a little record key clicking down, then the latch catching. Native Voice checks the audio, not the headset’s mute switch. Faint room noise is enough. While a Bluetooth headset wakes up, the screen shows “Connecting microphone…”. Time spent waiting for audio buffers doesn’t count as recorded silence.
+
+| When the microphone is silent | What you hear |
+| --- | --- |
+| From the start | **Two short taps and a longer one** after about two seconds of audio without live input. If the device never opens or stalls while connecting, the alarm starts by about 4.5 seconds. |
+| After less than five seconds of live audio | The same alarm after two seconds of missing input. |
+| After five seconds or more of live audio | **One short tap** after five seconds of missing input, then one about every five seconds. |
+
+The three taps repeat every 1.6 seconds, with a breather between groups. All alerts stop when live input returns or you stop recording. Each new mute starts a fresh countdown. Normal pauses with room noise count as live audio. Native Voice never unmutes you.
+
+**Any alarm or reminder turns off automatic sending for that recording**, even after sound returns. On Space release, check the draft and press Enter to send. The ready sound does **not** turn off automatic sending. Native Voice checks for echoes of its own sounds so they don’t count as speech.
+
+These sounds play through your default audio output. If it’s muted, watch for “No mic signal · Check mute”. A headset noise gate that sends pure silence can also trigger an alert. “No speech yet · Check mic” means the input is live but very quiet. It doesn’t trigger an alarm.
+
+### Sending and limits
 
 **Space needs to hear something before it sends:** about 0.2 seconds of sound within any one second of the note. Quiet speech and pauses are fine. If there’s only silence, faint noise or a click, the recording stays on disk and in the draft with a warning, and nothing is sent. This checks loudness, not words, so louder background noise can still pass.
 
@@ -97,7 +113,7 @@ The Space and mic integration uses OMP’s internal composer and dictation APIs.
 | Symptom | Try this |
 | --- | --- |
 | `/voice` is missing | Run `omp plugin list`, verify `native-voice@syncriix` is installed, then restart OMP. Avoid loading both a development copy and a marketplace copy. |
-| No input, only silence or “No mic signal” | Check hardware mute, the default microphone and OS permissions. Under WSL, check Windows input first, then the WSL audio bridge. Wait for the recording indicator before speaking. |
+| No ready sound, only silence or “No mic signal” | Check hardware mute, the default microphone and OS permissions. Under WSL, check Windows input first, then the WSL audio bridge. If the screen shows a live recording but you hear nothing, check the default audio output. |
 | Space types spaces or produces text | Check `/voice help`, the selected model and `stt.enabled`. Some terminals don’t deliver hold gestures reliably. Use F4 instead. |
 | A path appears instead of an attachment | Cut the WAV path and paste it into the focused main composer. Check for an audio attachment before sending. |
 | The provider rejects the audio | Check that this provider route supports audio input and the clip’s size. Switch to a compatible model in the same chat, then use `/voice recover`. |

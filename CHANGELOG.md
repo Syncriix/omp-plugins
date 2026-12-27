@@ -3,6 +3,18 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Native Voice 0.3.0 — 2026-12-27
+
+### Added
+
+- A soft rising **“pa-dink”** plays once when the microphone is live. Faint room noise is enough. The meter distinguishes a connecting microphone, missing input and a live mic that hasn’t heard speech yet.
+- [Mute alerts](plugins/native-voice/README.md#ready-sound-and-mute-alarms) use two short taps and a longer one, repeating every 1.6 seconds. They start after about two seconds of silent input at startup or an early dropout. After five seconds of live audio, a mute gets just one tap every five seconds.
+
+### Changed
+
+- Bluetooth connection time no longer counts as recorded silence. A device that never delivers audio still triggers an alert after about 4.5 seconds.
+- Any alarm or reminder keeps the note and the rest of the draft for review, even after the mic recovers. The ready sound leaves **Space** sending enabled. Echo checks keep playback out of input and speech detection without altering the archived WAV.
+
 ## Native Voice 0.2.1 — 2026-12-27
 
 ### Fixed

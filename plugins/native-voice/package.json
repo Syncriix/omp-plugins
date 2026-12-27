@@ -1,6 +1,6 @@
 {
   "name": "@syncriix/omp-native-voice",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Send voice notes to audio-capable models in Oh My Pi. Hold Space to send or tap F4 to review the WAV first.",
   "type": "module",
   "license": "BEERWARE-MIT",
