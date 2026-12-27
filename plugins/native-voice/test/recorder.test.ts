@@ -55,6 +55,11 @@ function microphone({ stopError }: { stopError?: Error } = {}) {
 	};
 }
 
+/** Synthetic audio. `level` gives its peak at each millisecond, in 16-bit steps: 33 is just over -60 dBFS. */
+function audio(ms: number, level: (ms: number) => number): Float32Array {
+	return Float32Array.from({ length: ms * 24 }, (_, i) => (i % 2 ? -1 : 1) * level(Math.floor(i / 24)) / 32768);
+}
+
 test("voice notes preserve sample order, clip peaks and produce private 24 kHz PCM WAV files", async () => {
 	const mic = microphone();
 	const rec = mic.recording;
@@ -163,9 +168,57 @@ test("short and silent notes are saved with a warning", async () => {
 	silent.send(new Float32Array(24000));
 	silent.recording.stop();
 	const silentClip = await silent.recording.result;
-	assert.match(silentClip?.warning ?? "", /only silence/);
+	assert.match(silentClip?.warning ?? "", /microphone muted\?/);
 	assert.equal(silent.stopped, 1);
 	assert.equal(listClips(SESSION).length, 2);
+});
+
+test("only 200 ms of signal within one second counts as speech, whatever the buffer size", async () => {
+	const cases: [name: string, speech: boolean, ms: number, level: (ms: number) => number][] = [
+		["noise floor of a muted input", false, 2000, () => 2],
+		["steady noise under -60 dBFS", false, 2000, () => 32],
+		["one 20 ms click", false, 2000, ms => ms >= 510 && ms < 530 ? 32767 : 0],
+		["scattered clicks", false, 5000, ms => ms % 150 < 5 ? 32767 : 0],
+		["180 ms of sound", false, 2000, ms => ms >= 500 && ms < 680 ? 8000 : 0],
+		["200 ms of sound", true, 2000, ms => ms >= 500 && ms < 700 ? 8000 : 0],
+		["200 ms of sound between frame edges", true, 2000, ms => ms >= 505 && ms < 705 ? 8000 : 0],
+		["sustained sound just over -60 dBFS", true, 2000, () => 33],
+		["quiet syllables with gaps", true, 2000, ms => ms % 200 < 60 ? 260 : 0],
+		["speech after a long silence", true, 4000, ms => ms >= 3500 ? 260 : 0],
+		["speech before a long silence", true, 4000, ms => ms < 500 ? 260 : 0],
+	];
+	for (const [name, speech, ms, level] of cases) {
+		const samples = audio(ms, level);
+		for (const size of [7, 481, 1200, samples.length]) {
+			const mic = microphone();
+			for (let i = 0; i < samples.length; i += size) mic.send(samples.subarray(i, i + size));
+			mic.recording.stop();
+			const clip = await mic.recording.result;
+			assert.ok(clip);
+			if (speech) assert.equal(clip.warning, undefined, `${name}, buffers of ${size}`);
+			else assert.match(clip.warning ?? "", /microphone muted\?/, `${name}, buffers of ${size}`);
+			// Held back or not, every sample is on disk.
+			assert.equal(statSync(clip.path).size, 44 + samples.length * 2);
+		}
+	}
+});
+
+test("the live no-signal state needs a full second, ignores a click and clears on sustained sound", () => {
+	const mic = microphone();
+	const after = (frames: number, peak: number) => {
+		mic.send(audio(frames * 20, () => peak));
+		return mic.recording.noSignal;
+	};
+	assert.equal(mic.recording.noSignal, false);
+	assert.equal(after(49, 2), false);
+	assert.equal(after(1, 2), true);
+	assert.equal(after(1, 32767), true);
+	assert.equal(after(8, 260), true);
+	assert.equal(after(1, 260), false);
+	// A pause between words is not a lost signal. A longer one is.
+	assert.equal(after(40, 0), false);
+	assert.equal(after(1, 0), true);
+	mic.recording.cancel();
 });
 
 test("a stop before any audio fails visibly and leaves no file", async () => {

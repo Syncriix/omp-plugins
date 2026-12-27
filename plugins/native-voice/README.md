@@ -53,7 +53,11 @@ omp config set stt.enabled true
 
 On a supported setup, Native Voice uses those gestures for audio instead of dictation in the main composer. With a text-only model, OMP keeps its normal dictation behavior. If you prefer to review every note, stick to F4 or F8.
 
-**Five minutes per note.** At the limit, recording stops and the note stays in the draft. Start a second clip to continue. A very short, silent or interrupted note also stays out of automatic submission. If a tool approval interrupts you, finish the approval and press F4 to attach the waiting note.
+**Watch for “No mic signal · Check mute.”** It appears beside the controls after about a second without enough sound and clears when sound returns. The plugin can’t unmute a microphone for you. If your headset filters out background noise, the warning can also appear while you pause to think.
+
+**Space needs to hear something before it sends:** about 0.2 seconds of sound within any one second of the note. Quiet speech and pauses are fine. If there’s only silence, faint noise or a click, the recording stays on disk and in the draft with a warning, and nothing is sent. This checks loudness, not words, so louder background noise can still pass.
+
+**Five minutes per note.** At the limit, recording stops and the note stays in the draft. Start a second clip to continue. A note shorter than 0.3 seconds or cut off by a microphone failure also stays in the draft. If a tool approval interrupts you, finish the approval and press F4 to attach the waiting note.
 
 ## Recover a note
 
@@ -93,7 +97,7 @@ The Space and mic integration uses OMP’s internal composer and dictation APIs.
 | Symptom | Try this |
 | --- | --- |
 | `/voice` is missing | Run `omp plugin list`, verify `native-voice@syncriix` is installed, then restart OMP. Avoid loading both a development copy and a marketplace copy. |
-| No input or only silence | Check the default microphone, hardware mute and OS permissions. Under WSL, check Windows input first, then the WSL audio bridge. Wait for the meter before speaking. |
+| No input, only silence or “No mic signal” | Check hardware mute, the default microphone and OS permissions. Under WSL, check Windows input first, then the WSL audio bridge. Wait for the recording indicator before speaking. |
 | Space types spaces or produces text | Check `/voice help`, the selected model and `stt.enabled`. Some terminals don’t deliver hold gestures reliably. Use F4 instead. |
 | A path appears instead of an attachment | Cut the WAV path and paste it into the focused main composer. Check for an audio attachment before sending. |
 | The provider rejects the audio | Check that this provider route supports audio input and the clip’s size. Switch to a compatible model in the same chat, then use `/voice recover`. |

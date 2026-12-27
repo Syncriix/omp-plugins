@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { listClips } from "../src/archive.ts";
 import type { VoiceControls, VoiceHost } from "../src/host.ts";
 import { registerVoice } from "../src/voice.ts";
-import type { Clip } from "../src/recorder.ts";
+import { startRecording, type Clip, type Recording } from "../src/recorder.ts";
 
-function harness(connected = false, dictation = true) {
+function harness(connected = false, dictation = true,
+	{ native = false, record }: { native?: boolean; record?: (session: string) => Recording } = {}) {
 	const events = new Map<string, (event?: unknown) => void>();
 	const notices: string[] = [];
 	const paths: string[] = [];
@@ -17,7 +22,7 @@ function harness(connected = false, dictation = true) {
 	const shortcuts = new Map<string, (ctx: unknown) => void>();
 	let controls: VoiceControls;
 	const sent: boolean[] = [];
-	const meter = { close() {}, level() {} };
+	const meter = { native, close() {}, level() {} };
 	let command: (args: string, ctx: unknown) => Promise<void>;
 	let complete: (prefix: string) => { value: string; label: string }[] | null;
 	let session = "main";
@@ -52,7 +57,7 @@ function harness(connected = false, dictation = true) {
 	function makeCapture() {
 		const pending = Promise.withResolvers<Clip | undefined>();
 		const s = {
-			result: pending.promise, seconds: 0, peak: 0, stops: 0, cancels: 0,
+			result: pending.promise, seconds: 0, peak: 0, noSignal: false, stops: 0, cancels: 0,
 			stop() { s.stops++; }, cancel() { s.cancels++; },
 			finish(path = "/tmp/test.wav") { pending.resolve({ path, duration: 2 }); },
 			fail() { pending.reject(new Error("unplugged")); },
@@ -68,7 +73,7 @@ function harness(connected = false, dictation = true) {
 			command = spec.handler;
 			complete = spec.getArgumentCompletions;
 		},
-	} as unknown as ExtensionAPI, makeCapture, connected ? async (_ctx, handlers) => {
+	} as unknown as ExtensionAPI, record ?? makeCapture, connected ? async (_ctx, handlers) => {
 		controls = handlers;
 		const host: VoiceHost = {
 			dictationEnabled: () => dictation,
@@ -99,6 +104,28 @@ function harness(connected = false, dictation = true) {
 			assert.equal(raw, undefined);
 			assert.equal(submit, undefined);
 		},
+	};
+}
+
+/** The real recorder and archive on synthetic audio. `play` sends 20 ms frames with a peak in 16-bit steps. */
+function syntheticMic(t: TestContext) {
+	const dataHome = process.env.XDG_DATA_HOME;
+	const temp = mkdtempSync(join(tmpdir(), "native-voice-controller-"));
+	process.env.XDG_DATA_HOME = temp;
+	t.after(() => {
+		if (dataHome === undefined) delete process.env.XDG_DATA_HOME;
+		else process.env.XDG_DATA_HOME = dataHome;
+		rmSync(temp, { recursive: true, force: true });
+	});
+	let receive: (error: Error | null, samples: Float32Array) => void;
+	return {
+		record: (session: string) => startRecording({
+			open(_rate, callback) {
+				receive = callback;
+				return { wait: () => new Promise(() => {}), cancel() {} };
+			},
+		}, session),
+		play: (frames: number, peak: number) => receive(null, new Float32Array(frames * 480).fill(peak / 32768)),
 	};
 }
 
@@ -281,6 +308,61 @@ test("changed draft, command, next key, model switch or duration cap disarms hol
 		h.flush();
 		assert.deepEqual(h.sent, [false], change);
 		h.assertIdle();
+	}
+});
+
+test("releasing Space sends sustained speech and holds back noise or a click with the draft", async t => {
+	const { record, play } = syntheticMic(t);
+	for (const [name, gesture, speech, audio] of [
+		["digital silence", "hold", false, [[100, 0]]],
+		["noise floor", "hold", false, [[100, 2]]],
+		["one click", "hold", false, [[50, 0], [1, 32767], [50, 0]]],
+		["quiet speech", "hold", true, [[100, 260]]],
+		["speech after a muted start", "hold", true, [[100, 0], [15, 260]]],
+		["F4 with speech", "tap", true, [[100, 260]]],
+		["F4 with noise", "tap", false, [[100, 2]]],
+	] as const) {
+		const h = harness(true, true, { record });
+		await h.bind();
+		if (gesture === "hold") h.hold();
+		else h.f4();
+		for (const [frames, peak] of audio) play(frames, peak);
+		if (gesture === "hold") h.release();
+		else {
+			h.raw("\x1bOS");
+			h.flush();
+		}
+		await settle();
+		h.flush();
+		assert.deepEqual(h.sent, [speech && gesture === "hold"], name);
+		assert.ok(listClips("main").some(clip => clip.path === h.paths[0]), name);
+		assert.equal(h.notices.some(notice => /microphone muted\?/.test(notice)), !speech, name);
+		h.assertIdle();
+	}
+});
+
+test("the live mute warning comes and goes without moving the controls", async t => {
+	const { record, play } = syntheticMic(t);
+	for (const native of [false, true]) {
+		for (const [gesture, controls] of [["hold", "Release sends · Esc keeps   "], ["tap", "F4 / F8 attach · Esc keeps for later   "]]) {
+			const h = harness(true, true, { native, record });
+			await h.bind();
+			if (gesture === "hold") h.hold();
+			else h.f4();
+			const warnsAfter = (frames: number, peak: number) => {
+				play(frames, peak);
+				for (const update of h.intervals) update();
+				const row = h.widget() ?? "";
+				assert.ok(`${row}   `.startsWith(controls), row);
+				return /No mic signal · Check mute$/.test(row);
+			};
+			assert.equal(warnsAfter(49, 2), false);
+			assert.equal(warnsAfter(1, 2), true);
+			assert.equal(warnsAfter(1, 32767), true);
+			assert.equal(warnsAfter(10, 260), false);
+			h.raw("\x1b");
+			h.assertIdle();
+		}
 	}
 });
 

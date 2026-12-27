@@ -7,12 +7,20 @@ const SHORT_SAMPLES = 0.3 * SAMPLE_RATE;
 /** A live source sends audio about every 50 ms. After this gap it is dead. */
 const STALL_MS = 5_000;
 
+// A muted input can still send a noise floor and clicks. Only 200 ms of signal within
+// one second counts as speech; it does not need to be continuous.
+const FRAME_SAMPLES = SAMPLE_RATE / 50; // 20 ms
+const WINDOW_FRAMES = 50;
+const SIGNAL_FRAMES = 10;
+/** In 16-bit steps, the first value over -60 dBFS. */
+const SIGNAL_PEAK = 33;
+
 export interface Clip {
 	/** Private WAV in the session's archive. Recordings are mono 24 kHz 16-bit; imports keep their format. */
 	path: string;
 	/** Seconds. */
 	duration: number;
-	/** Set on a new recording that is saved but short, silent or possibly incomplete. Text for the user. */
+	/** Set on a new recording that is saved but short, almost silent or possibly incomplete. Text for the user. */
 	warning?: string;
 }
 
@@ -31,6 +39,8 @@ export interface Recording {
 	readonly seconds: number;
 	/** Peak of the newest audio chunk, on a 0 to 1 scale. */
 	readonly peak: number;
+	/** The last second had too little signal for speech. Always false during the first second. */
+	readonly noSignal: boolean;
 }
 
 /** OMP opens the mic off-thread. Cancel the pending open or stop the stream, never both. */
@@ -42,7 +52,10 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 	let ended = false;
 	let count = 0;
 	let peak = 0;
-	let audible = false;
+	let heard = false;
+	let framePeak = 0;
+	/** Numbers of the frames with signal in the last second, oldest first. */
+	const signalFrames: number[] = [];
 	// 14.4 MB maximum; only the written samples are saved.
 	const pcm = Buffer.allocUnsafe(MAX_SAMPLES * 2);
 
@@ -65,7 +78,7 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 		const warnings: string[] = [];
 		if (count === MAX_SAMPLES) warnings.push("Five-minute limit reached. Later speech was not recorded.");
 		if (count < SHORT_SAMPLES) warnings.push("The voice note is shorter than 0.3 seconds.");
-		else if (!audible) warnings.push("The voice note has only silence. Is the microphone muted?");
+		else if (!heard) warnings.push("The voice note has little or no sound. Is the microphone muted?");
 		if (failure) warnings.push(`The microphone failed, so the voice note can be incomplete: ${failure instanceof Error ? failure.message : failure}`);
 		try {
 			const audio = pcm.subarray(0, count * 2);
@@ -89,8 +102,15 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 			const value = Math.min(32767, Math.max(-32768, Math.round(samples[i] * 32768))) || 0;
 			pcm.writeInt16LE(value, count++ * 2);
 			peak = Math.max(peak, Math.abs(value) / 32768);
+			framePeak = Math.max(framePeak, Math.abs(value));
+			if (count % FRAME_SAMPLES) continue;
+			// Frames follow the sample count, so the size of the audio chunks does not matter.
+			const frame = count / FRAME_SAMPLES;
+			if (framePeak >= SIGNAL_PEAK) signalFrames.push(frame);
+			framePeak = 0;
+			if (signalFrames[0] <= frame - WINDOW_FRAMES) signalFrames.shift();
+			if (signalFrames.length >= SIGNAL_FRAMES) heard = true;
 		}
-		if (peak > 0) audible = true;
 		if (count === MAX_SAMPLES) finish();
 	});
 	const watchdog = setTimeout(() => {
@@ -107,6 +127,7 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 		result: result.promise,
 		get seconds() { return count / SAMPLE_RATE; },
 		get peak() { return peak; },
+		get noSignal() { return count >= WINDOW_FRAMES * FRAME_SAMPLES && signalFrames.length < SIGNAL_FRAMES; },
 	};
 }
 

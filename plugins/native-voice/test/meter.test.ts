@@ -49,6 +49,18 @@ test("the waveform is flat in silence, visible for quiet speech and only rises w
 	}
 });
 
+test("a missing signal shows after controls that stay in place, and fits 80 columns", () => {
+	for (const [mode, controls] of MODES) {
+		for (const [native, clock] of [[false, "REC 1:05  "], [true, ""]] as const) {
+			const input = { mode, seconds: 65.4, peak: 0, native, noSignal: true };
+			const [text] = recordingRows({ ...input, stopping: false });
+			assert.equal(text, `${controls}${clock}No mic signal · Check mute`);
+			assert.ok(text.length <= 80, text);
+			assert.deepEqual(recordingRows({ ...input, stopping: true }), ["Finishing voice note…"]);
+		}
+	}
+});
+
 test("finishing shows one steady row without controls that no longer apply", () => {
 	for (const [mode] of MODES) {
 		for (const peak of PEAKS) assert.equal(row(mode, 65.4, peak, true), "Finishing voice note…");

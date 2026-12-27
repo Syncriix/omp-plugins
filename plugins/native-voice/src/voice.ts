@@ -100,9 +100,9 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 		let quiet = false;
 		let lastRow: string | undefined;
 		const draw = () => {
-			const { seconds, peak } = recording;
+			const { seconds, peak, noSignal } = recording;
 			meter?.level(peak);
-			const [row] = recordingRows({ mode, seconds, peak, stopping, native: meter?.native });
+			const [row] = recordingRows({ mode, seconds, peak, noSignal, stopping, native: meter?.native });
 			if (row !== lastRow) ui.setWidget(WIDGET, [row]);
 			lastRow = row;
 		};

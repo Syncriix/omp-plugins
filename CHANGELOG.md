@@ -3,6 +3,19 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Native Voice 0.2.1 — 2026-12-27
+
+### Fixed
+
+- Releasing a held **Space** no longer sends a note from a muted microphone just because it contains faint noise or a click. In 0.2.0, any nonzero sample counted as sound, so the note went out with the whole draft.
+- Sending on release now needs about 0.2 seconds of sound within one second. Quiet speech and speech with pauses still send. Other notes stay on disk and in the draft with a warning.
+
+### Added
+
+- While you record, **No mic signal · Check mute** appears after about a second without enough sound and clears when sound returns. The controls stay in place. The plugin cannot unmute the microphone for you.
+
+**F4** and **F8** still attach without sending. See [controls](plugins/native-voice/README.md#controls) for the details.
+
 ## Native Voice 0.2.0 — 2026-12-27
 
 - [Native Voice](plugins/native-voice/README.md) sends WAV attachments to the audio-capable model in the current chat, without transcription.
