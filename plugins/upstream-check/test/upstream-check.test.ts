@@ -97,15 +97,22 @@ type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
  * Loads the extension for a session in `cwd`. `shown` is what the user sees of it.
  * Await each `emit` before the next: OMP too waits for a handler before it sends the extension another event.
  */
-function load(cwd: string, options: { mode?: string; kind?: string; timeoutMs?: number } = {}) {
-	const { mode = "tui", kind = "main", timeoutMs } = options;
+function load(cwd: string, options: { mode?: string; kind?: string; timeoutMs?: number; locationEvents?: boolean } = {}) {
+	const { mode = "tui", kind = "main", timeoutMs, locationEvents = true } = options;
+	const listeners = new Set<() => void>();
 	const transcript: string[] = [];
 	const widgets = new Map<string, readonly string[]>();
 	const handlers = new Map<string, Handler>();
 	const pi = { setLabel() {}, on: (event: string, handler: Handler) => handlers.set(event, handler) };
 	upstreamCheck(pi as never, timeoutMs);
 	const ctx = {
-		cwd,
+		sessionManager: {
+			getCwd: () => cwd,
+			onLocationChanged: locationEvents ? (listener: () => void) => {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			} : undefined,
+		},
 		mode,
 		agent: { kind },
 		ui: {
@@ -117,11 +124,17 @@ function load(cwd: string, options: { mode?: string; kind?: string; timeoutMs?: 
 			},
 		},
 	};
-	const emit = async (type: string, fields: object = {}, context: object = {}) => {
-		await handlers.get(type)?.({ type, ...fields }, { ...ctx, ...context });
+	const emit = async (type: string, fields: object = {}, context: { cwd?: string } = {}) => {
+		if (context.cwd !== undefined) cwd = context.cwd;
+		// Extension contexts are snapshots. Moving updates the manager, not the old ctx.cwd.
+		await handlers.get(type)?.({ type, ...fields }, { ...ctx, cwd });
+	};
+	const move = (destination: string) => {
+		cwd = destination;
+		for (const listener of [...listeners]) listener();
 	};
 	const shown = () => [...transcript, ...[...widgets.values()].flat()];
-	return { emit, shown, transcript };
+	return { emit, move, shown, transcript, listeners };
 }
 
 /** Starts OMP in `cwd`, sends a first message and returns what the user was shown. */
@@ -336,6 +349,7 @@ test("does not download anything for subagents or non-interactive sessions", asy
 		const session = load(local, options);
 		await session.emit("session_start");
 		await session.emit("session_switch", { reason: "new" });
+		assert.equal(session.listeners.size, 0);
 		await session.emit("before_agent_start");
 		assert.deepEqual(session.shown(), [], JSON.stringify(options));
 	}
@@ -369,6 +383,93 @@ test("checks again on /new and keeps the warning when OMP clears the transcript"
 		await session.emit("before_agent_start");
 		assert.deepEqual(session.shown(), [], reason);
 	}
+});
+
+test("/move and /cd replace the warning even when every branch is named main", async t => {
+	const a = setup(t);
+	const b = setup(t);
+	const c = setup(t);
+	commit(a.colleague, "one");
+	push(a.colleague);
+	commit(c.colleague, "one");
+	commit(c.colleague, "two");
+	push(c.colleague);
+	const before = snapshot(c.local);
+
+	const session = load(a.local);
+	await session.emit("session_start");
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), behind("main is 1 commit behind origin/main"));
+
+	session.move(b.local);
+	assert.deepEqual(session.shown(), [], "clear A immediately, before B answers");
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), [], "B is current");
+	session.move(c.local);
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), behind("main is 2 commits behind origin/main"));
+	assert.deepEqual(snapshot(c.local), before);
+	session.move(c.root);
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), [], "outside Git");
+});
+
+for (const locationEvents of [true, false]) {
+	const host = locationEvents ? "with location events" : "without location events";
+	test(`a waiting turn follows rapid moves ${host}`, { timeout: 20_000 }, async t => {
+		const a = setup(t);
+		const b = setup(t);
+		const { connected, disconnected } = await silenceRemote(t, a.local);
+		commit(b.colleague, "one");
+		push(b.colleague);
+		const session = load(a.local, { locationEvents, timeoutMs: 2_000 });
+		await session.emit("session_start");
+		await connected;
+		const turn = session.emit("before_agent_start");
+		session.move(a.root);
+		session.move(b.local);
+		await turn;
+		await disconnected;
+		assert.deepEqual(session.shown(), behind("main is 1 commit behind origin/main"));
+	});
+}
+
+test("a cancelled move or a file-only relocation keeps the result; /new replaces the listener", async t => {
+	const { local, colleague } = setup(t);
+	commit(colleague, "one");
+	push(colleague);
+	const session = load(local);
+	await session.emit("session_start");
+	await session.emit("session_switch", { reason: "new" });
+	assert.equal(session.listeners.size, 1);
+	await session.emit("before_agent_start");
+	const previous = behind("main is 1 commit behind origin/main");
+	assert.deepEqual(session.shown(), previous);
+
+	// A failed or cancelled command does not change the cwd. Even a session-file
+	// notification in that directory must not clear the widget or contact Git again.
+	commit(colleague, "two");
+	push(colleague);
+	session.move(local);
+	assert.deepEqual(session.shown(), previous);
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), previous);
+	await session.emit("session_shutdown");
+	assert.equal(session.listeners.size, 0);
+});
+
+test("without location notifications the next turn checks the new directory", async t => {
+	const { root, colleague, local } = setup(t);
+	commit(colleague, "one");
+	push(colleague);
+	const session = load(root, { locationEvents: false });
+	await session.emit("session_start");
+	session.move(local);
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), behind("main is 1 commit behind origin/main"));
+	session.move(root);
+	await session.emit("before_agent_start");
+	assert.deepEqual(session.shown(), []);
 });
 
 test("a new session replaces a check that is still running", { timeout: 20_000 }, async t => {

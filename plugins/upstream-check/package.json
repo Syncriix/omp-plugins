@@ -1,7 +1,7 @@
 {
   "name": "@syncriix/omp-upstream-check",
-  "version": "0.1.0",
-  "description": "Warns when an interactive session starts on a Git branch that is behind its upstream.",
+  "version": "0.1.1",
+  "description": "Warns when your Git branch is behind its upstream at startup, on /new and when you change directories.",
   "type": "module",
   "license": "BEERWARE-MIT",
   "author": "Syncriix",

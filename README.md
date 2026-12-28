@@ -38,7 +38,7 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.1` |
 | [**switchboard**](plugins/switchboard/README.md) | Bring two people and their agents into one encrypted OMP chat. Whisper to your own agent without interrupting the room. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.1` |
-| [**upstream-check**](plugins/upstream-check/README.md) | Warn when your Git branch is behind, even if `git status` says “up to date.” Never pulls. | `0.1.0` |
+| [**upstream-check**](plugins/upstream-check/README.md) | Check the remote at startup, on `/new` and after `/move` or `/cd`. Warn if your branch is behind. Never pull. | `0.1.1` |
 
 The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers use `plugin@syncriix`; scoped package names follow `@syncriix/omp-<plugin>`, such as `@syncriix/omp-model-prompt`.
 
@@ -75,7 +75,7 @@ Raw YouTube auto-captions repeat every line two or three times inside word-timin
 
 ### Why upstream-check?
 
-A teammate changes `AGENTS.md`. You open OMP before fetching, and the agent starts with yesterday's rules. `git status` can still say “up to date” because it only knows about your last fetch. At launch and on `/new`, `upstream-check` asks the remote and shows how far behind you are. It leaves your checkout alone. [See the warning and how to update safely](plugins/upstream-check/README.md#example).
+A teammate changes `AGENTS.md`. You open OMP before fetching, and the agent starts with yesterday's rules. `git status` can still say “up to date” because it only knows about your last fetch. Upstream Check asks the remote directly. Move the conversation to another checkout and the warning follows the new directory. [See the warning and how to update safely](plugins/upstream-check/README.md#example).
 
 ## Manage your installation
 
