@@ -18,6 +18,10 @@ Plugins are versioned independently; refreshing the catalog does not upgrade ins
 
 If you disabled all four with `extension-module:src`, add all four IDs. Remove the old ID only when nothing else needs it. If you pass an entry file directly to `--extension`, change `src/index.ts` to `src/<plugin-name>.ts`. Marketplace install names are unchanged.
 
+## Upstream Check 0.1.1 — 2026-12-28
+
+After `/move` or `/cd`, the previous warning clears and the destination gets its own check without starting a new chat. A slow reply from the old repository can no longer overwrite the result. Failed or cancelled moves leave the warning alone. [Issue #2](https://github.com/Syncriix/omp-plugins/issues/2).
+
 ## Native Voice 0.4.0 — 2026-12-28
 
 ### Added

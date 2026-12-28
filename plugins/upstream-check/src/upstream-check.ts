@@ -1,9 +1,9 @@
 /**
  * Upstream Check
  *
- * When an interactive session starts, at launch or with `/new`, compares the
- * current branch with the latest state of its upstream and warns if the branch
- * is behind, so work does not start on old files or old project instructions.
+ * At interactive launch, on `/new` and when the session changes directory,
+ * compares the current branch with its upstream. Warn before work starts on
+ * old files or old project instructions.
  *
  * The upstream is whatever git has configured for the branch; no remote or
  * branch name is assumed. The comparison uses the commit that the remote reports
@@ -12,7 +12,7 @@
  * updating any ref: files, index, branches, tags and remote-tracking refs stay as
  * they are, and nothing is pulled. `git status` therefore still describes the
  * user's last fetch, and the warning names a command that fetches. It stays
- * above the input until the user starts or resumes another session.
+ * above the input until the session or its working directory changes.
  *
  * Subagents and non-interactive runs are skipped. So are directories and
  * branches with nothing to compare: no repository, detached HEAD, no upstream,
@@ -24,7 +24,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
-/** Limit for the whole check: a session's first message waits for it. */
+/** Limit for the whole check: the first message in this checkout waits for it. */
 const TIMEOUT_MS = 10_000;
 
 /** Time that git and its helpers get to exit by themselves once they are told to stop. */
@@ -211,49 +211,69 @@ async function inspect(cwd: string, signal: AbortSignal): Promise<string | undef
 		: `${state} and ${formatCommits(ahead)} ahead (diverged). Run git fetch and reconcile them, then ${RELOAD} before you start work.`;
 }
 
+// OMP passes the live SessionManager, but its read-only extension type does not
+// promise location notifications. Hosts without them still get the pre-turn check.
+type LocationSource = ExtensionContext["sessionManager"] & {
+	onLocationChanged?(listener: () => void): () => void;
+};
+
 export default function upstreamCheck(pi: ExtensionAPI, timeoutMs = TIMEOUT_MS) {
 	pi.setLabel("Upstream check");
 
 	let closed = false;
 	let checkedCwd: string | undefined;
+	let unsubscribe: (() => void) | undefined;
 	let current = new AbortController();
 	let running = Promise.resolve();
 
-	const check = async (ctx: ExtensionContext, cancelled: AbortSignal) => {
-		const message = await inspect(ctx.cwd, AbortSignal.any([cancelled, AbortSignal.timeout(timeoutMs)])).catch(
+	const check = async (ctx: ExtensionContext, cwd: string, cancelled: AbortSignal) => {
+		const message = await inspect(cwd, AbortSignal.any([cancelled, AbortSignal.timeout(timeoutMs)])).catch(
 			() => `the check failed. ${UNCHECKED}`,
 		);
 		if (message === undefined || cancelled.aborted) return;
+		// A host without notifications can still have moved during the Git call.
+		if (ctx.sessionManager && ctx.sessionManager.getCwd() !== cwd) return;
 		ctx.ui.setWidget(WIDGET, [ctx.ui.theme.fg("warning", `upstream-check: ${message}`)]);
 	};
 
-	const start = (ctx: ExtensionContext) => {
-		// OMP can still announce a session after the user has quit during startup.
-		if (closed || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
-		// A new session replaces the previous one's warning, or its check if that is still running.
+	const refresh = (ctx: ExtensionContext, cwd: string, force = false) => {
+		if (closed || (!force && cwd === checkedCwd)) return;
 		current.abort();
 		current = new AbortController();
-		checkedCwd = ctx.cwd;
+		checkedCwd = cwd;
 		ctx.ui.setWidget(WIDGET, undefined);
-		running = Promise.all([running, check(ctx, current.signal)]).then(() => {});
+		// Start the new check immediately, but still drain any cancelled Git helpers on shutdown.
+		running = Promise.all([running, check(ctx, cwd, current.signal)]).then(() => {});
 	};
 
-	// These two do not wait for the check. OMP holds back an extension's next event until its handler
-	// for the last one is done, so waiting at launch would also hold up a `/new`.
-	pi.on("session_start", (_event, ctx) => start(ctx));
-	pi.on("session_switch", (event, ctx) => {
-		if (event.reason === "new") start(ctx);
-		// A resumed session can be in another directory, where a late warning would be about the wrong checkout.
-		else if (ctx.cwd !== checkedCwd) current.abort();
-	});
+	const watch = (ctx: ExtensionContext, force: boolean) => {
+		if (closed || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+		unsubscribe?.();
+		const manager: LocationSource = ctx.sessionManager;
+		// `/move` and `/cd` keep the session. ctx.cwd is a snapshot, not the new location.
+		unsubscribe = manager?.onLocationChanged?.(() => refresh(ctx, manager.getCwd()));
+		refresh(ctx, ctx.cwd, force);
+	};
 
-	// Holds the first message of a session, so that the warning comes before any work.
-	pi.on("before_agent_start", async () => {
-		await running;
+	// Don't block the event queue: a /new or move can supersede a slow remote.
+	pi.on("session_start", (_event, ctx) => watch(ctx, true));
+	pi.on("session_switch", (event, ctx) => watch(ctx, event.reason === "new"));
+
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (closed || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+		// Re-read the live directory as well as the promise: a move can happen
+		// while this turn waits, even on hosts without location notifications.
+		while (!closed) {
+			refresh(ctx, ctx.sessionManager?.getCwd() ?? ctx.cwd);
+			const pending = running;
+			await pending;
+			if (pending === running && checkedCwd === (ctx.sessionManager?.getCwd() ?? ctx.cwd)) break;
+		}
 	});
 
 	pi.on("session_shutdown", async () => {
 		closed = true;
+		unsubscribe?.();
 		current.abort();
 		await running;
 	});
