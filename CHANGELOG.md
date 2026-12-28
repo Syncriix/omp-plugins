@@ -3,6 +3,26 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Native Voice 0.4.0 — 2026-12-28
+
+### Added
+
+- [Optional local transcription](plugins/native-voice/README.md#local-transcripts) for sent voice notes. OMP sends the WAV immediately. Whisper or Qwen3-ASR runs in the background on an OpenVINO GPU, with English and German support on Linux and WSL. No second cloud service or automatic model download.
+- Read each transcript under its audio chip, including after reopening the chat. This adds no message to the model’s input. Set `OMP_NATIVE_VOICE_INLINE=0` to hide the words.
+- `/voice transcripts` shows this branch’s voice messages. `/voice search <words>` searches speech across this project’s chats; add `--all` before the words for the entire profile. `/voice retry` retries missing notes.
+- [Experimental Archive indexing](plugins/native-voice/README.md#find-spoken-words-with-archivesearch) lets `archive.search` find the original chat from a spoken phrase. Enable with `OMP_NATIVE_VOICE_ARCHIVE=1`. `/voice index` refreshes matches; `/voice index clear` removes the plugin’s rows.
+- A separate opt-in `voice_search` agent tool and a [read-only exporter interface](plugins/native-voice/README.md#for-exporters) keep spoken words with the right user turn, even with typed text and multiple clips.
+
+### Changed
+
+- Even with transcription off, [pauses longer than three seconds](plugins/native-voice/README.md#long-pauses) are shortened to three seconds. Native Voice retains the original WAV. If it cannot save the original, the draft stays available for review without cutting anything.
+
+### Privacy and compatibility
+
+- **Transcription is off by default.** Turning it on saves unverified machine text in private files and in the OMP session, including when resuming an older conversation. Copies and backups can contain those words. [Storage and deletion](plugins/native-voice/README.md#privacy-and-storage).
+- Archive indexing and the agent search tool are independent and off by default. Their results can reach a model provider. Indexing uses OMP’s internal database layout; rewinds and rebuilds can leave stale or missing matches until the next refresh. Clear matches before uninstalling.
+- CI exercises native rendering, search and indexing with synthetic sessions on stock OMP 19.8.11 and the latest npm release.
+
 ## Native Voice 0.3.0 — 2026-12-27
 
 ### Added

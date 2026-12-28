@@ -3,6 +3,8 @@ coverage/
 dist/
 *.tsbuildinfo
 *.log
+__pycache__/
+*.pyc
 .env
 .env.*
 .omp/

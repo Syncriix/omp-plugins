@@ -1,21 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { listClips } from "../src/archive.ts";
 import { ALARM_HZ, createAlarm } from "../src/alarm.ts";
+import { archivedClipId, listClips } from "../src/archive.ts";
 import { startRecording } from "../src/recorder.ts";
 
 const SESSION = "0198c0de-0000-7000-8000-000000000001";
 const dataHome = process.env.XDG_DATA_HOME;
 let temp: string;
 let archive: string;
+let originals: string;
 
 beforeEach(() => {
 	temp = mkdtempSync(join(tmpdir(), "native-voice-recorder-"));
 	process.env.XDG_DATA_HOME = temp;
 	archive = join(temp, "omp-native-voice", "recordings", SESSION);
+	originals = join(temp, "omp-native-voice", "originals", SESSION);
 });
 
 afterEach(() => {
@@ -60,6 +65,15 @@ function microphone({ stopError }: { stopError?: Error } = {}) {
 function audio(ms: number, level: (ms: number) => number): Float32Array {
 	return Float32Array.from({ length: ms * 24 }, (_, i) => (i % 2 ? -1 : 1) * level(Math.floor(i / 24)) / 32768);
 }
+
+/**
+ * One second of speech before and after a pause. The pause has room noise, because five seconds
+ * of digital silence is lost input and adds a warning. Use level 0 for that.
+ */
+const paused = (ms: number, level = 6) => audio(2000 + ms, at => at < 1000 || at >= 1000 + ms ? 8000 : level);
+
+/** The samples of `audio` as the recorder saves them. */
+const pcm = (samples: Float32Array) => Buffer.from(Int16Array.from(samples, sample => sample * 32768).buffer);
 
 /** Echo of a sound with smooth 120 ms pulses, one after the other. Each pulse has its own tones. */
 function echo(pulses: (readonly number[])[], gain: number, room = 0): Float32Array {
@@ -144,7 +158,9 @@ test("a cold start, 6.46 s of speech and a 7.46 s mute count as more than five l
 			mic.recording.stop();
 			const clip = await mic.recording.result;
 			assert.ok(clip);
-			assert.equal(statSync(clip.path).size, 44 + samples.length * 2);
+			// The note has the mute capped at three seconds. The original keeps every sample.
+			assert.equal(clip.duration, 10.98, label);
+			assert.equal(statSync(join(originals, basename(clip.path))).size, 44 + samples.length * 2, label);
 		}
 	}
 });
@@ -593,7 +609,8 @@ test("only 200 ms of signal within one second counts as speech, whatever the buf
 			if (speech) assert.equal(clip.warning, undefined, `${name}, buffers of ${size}`);
 			else assert.match(clip.warning ?? "", /microphone muted\?/, `${name}, buffers of ${size}`);
 			// Held back or not, every sample is on disk.
-			assert.equal(statSync(clip.path).size, 44 + samples.length * 2);
+			const original = join(originals, basename(clip.path));
+			assert.equal(statSync(existsSync(original) ? original : clip.path).size, 44 + samples.length * 2);
 		}
 	}
 });
@@ -697,6 +714,93 @@ test("a failed save releases the microphone and reaches the user", async () => {
 	mic.recording.stop();
 	assert.equal(mic.stopped, 1);
 	await assert.rejects(mic.recording.result, /Could not save the voice note/);
+});
+
+test("a long pause is capped in the note, and the full recording stays private under the same name", async () => {
+	const samples = paused(10_000);
+	const mic = microphone();
+	for (let i = 0; i < samples.length; i += 1201) mic.send(samples.subarray(i, i + 1201));
+	assert.equal(mic.recording.seconds, 12);
+	mic.recording.stop();
+	const clip = await mic.recording.result;
+	assert.ok(clip);
+	assert.equal(clip.duration, 5);
+	assert.equal(clip.warning, undefined);
+	// The list, and so /voice recover, has the note once, with the path and duration that the composer gets.
+	assert.deepEqual(listClips(SESSION), [clip]);
+	assert.equal(dirname(clip.path), archive);
+	const wav = readFileSync(clip.path);
+	assert.equal(archivedClipId(clip.path), createHash("sha256").update(wav).digest("hex").slice(0, 16));
+	assert.equal(wav.readUInt32LE(4), wav.length - 8);
+	assert.equal(wav.readUInt32LE(40), 5 * 48000);
+	assert.ok(wav.subarray(44).equals(pcm(paused(3000))));
+
+	const original = join(originals, basename(clip.path));
+	const full = readFileSync(original);
+	assert.equal(full.readUInt32LE(4), full.length - 8);
+	assert.equal(full.readUInt32LE(40), 12 * 48000);
+	assert.ok(full.subarray(44).equals(pcm(samples)));
+	assert.equal(archivedClipId(original), undefined);
+	assert.equal(statSync(original).mode & 0o777, 0o600);
+	for (const directory of [originals, dirname(originals)]) assert.equal(statSync(directory).mode & 0o777, 0o700);
+	for (const directory of [archive, originals]) assert.deepEqual(readdirSync(directory), [basename(clip.path)]);
+});
+
+test("a pause of exactly three seconds changes nothing and keeps no second file", async () => {
+	const samples = paused(3000);
+	const mic = microphone();
+	mic.send(samples);
+	mic.recording.stop();
+	const clip = await mic.recording.result;
+	assert.ok(clip);
+	assert.equal(clip.duration, 5);
+	assert.ok(readFileSync(clip.path).subarray(44).equals(pcm(samples)));
+	assert.equal(existsSync(dirname(originals)), false);
+});
+
+test("cancelled, failed, silent and five-minute recordings keep their original and their warning", async () => {
+	const cases: [name: string, chunks: Float32Array[], end: "cancel" | "fail" | "stop", duration: number, warning?: RegExp][] = [
+		["cancelled", [paused(10_000)], "cancel", 5],
+		["failed", [paused(10_000)], "fail", 5, /incomplete: Disconnected/],
+		["silent", [new Float32Array(20 * 24000)], "stop", 3, /microphone muted\?/],
+		["muted for ten seconds", [paused(10_000, 0)], "stop", 5, /five seconds of audio/],
+		// The limit counts the time recorded, not the time left after the cut.
+		["five minutes", [paused(10_000), new Float32Array(300 * 24000)], "stop", 8, /Five-minute limit/],
+	];
+	for (const [name, chunks, end, duration, warning] of cases) {
+		const mic = microphone();
+		await mic.open();
+		for (const chunk of chunks) mic.send(chunk);
+		if (end === "fail") mic.fail();
+		else mic.recording[end]();
+		// Both files are on disk before any promise settles.
+		const [saved] = listClips(SESSION);
+		const full = readFileSync(join(originals, basename(saved.path)));
+		const clip = await mic.recording.result;
+		assert.ok(clip, name);
+		assert.deepEqual({ path: clip.path, duration: clip.duration }, saved, name);
+		assert.equal(clip.duration, duration, name);
+		if (warning) assert.match(clip.warning ?? "", warning, name);
+		else assert.equal(clip.warning, undefined, name);
+		const sent = Buffer.concat(chunks.map(pcm)).subarray(0, 300 * 48000);
+		assert.ok(full.subarray(44).equals(sent), name);
+		assert.equal(mic.stopped, 1, name);
+		rmSync(archive, { recursive: true });
+	}
+});
+
+test("without a place for the original, the note keeps every sample and says so", async () => {
+	const samples = paused(10_000);
+	const mic = microphone();
+	writeFileSync(dirname(originals), "");
+	mic.send(samples);
+	mic.recording.stop();
+	const clip = await mic.recording.result;
+	assert.ok(clip);
+	assert.equal(clip.duration, 12);
+	assert.match(clip.warning ?? "", /original could not be saved separately/);
+	assert.ok(readFileSync(clip.path).subarray(44).equals(pcm(samples)));
+	assert.deepEqual(readdirSync(archive), [basename(clip.path)]);
 });
 
 test("five seconds at the digital floor after speech keeps even a recovered recording for review", async () => {

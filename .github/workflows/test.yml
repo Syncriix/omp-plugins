@@ -1,6 +1,12 @@
 name: Tests
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Check new OMP releases even in weeks without plugin changes.
+    - cron: '19 6 * * 1'
 
 permissions:
   contents: read
@@ -14,3 +20,31 @@ jobs:
         with:
           node-version: '24'
       - run: node --test plugins/*/test/*.test.ts
+
+  native-voice-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        omp: ['19.8.11', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Load Native Voice and search synthetic sessions in stock OMP
+        run: |
+          sdk=$(mktemp -d)
+          (
+            cd "$sdk" || exit 1
+            echo '{"private":true}' > package.json
+            bun add --exact --ignore-scripts '@oh-my-pi/pi-coding-agent@${{ matrix.omp }}'
+          )
+          export OMP_SDK_SRC="$sdk/node_modules/@oh-my-pi/pi-coding-agent/src"
+          bun --no-install plugins/native-voice/test/stock-omp.smoke.ts
+          bun test ./plugins/native-voice/test/archive-index.bun.ts
+          bun --no-install plugins/native-voice/test/archive-omp.smoke.ts
+          bun --no-install plugins/native-voice/test/inline-omp.smoke.ts

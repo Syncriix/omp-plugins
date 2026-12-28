@@ -1,8 +1,8 @@
 import type { AudioCapture } from "@oh-my-pi/pi-natives";
 import { openSession, storeWav } from "./archive.ts";
 import { ALARM_HZ } from "./alarm.ts";
+import { capPauses, FRAME_SAMPLES, SAMPLE_RATE, SIGNAL_FRAMES, SIGNAL_PEAK } from "./pauses.ts";
 
-const SAMPLE_RATE = 24_000;
 const MAX_SAMPLES = 5 * 60 * SAMPLE_RATE;
 const SHORT_SAMPLES = 0.3 * SAMPLE_RATE;
 // Leave time for the alarm to sound even if the device never delivers PCM.
@@ -10,11 +10,7 @@ const STALL_MS = 12_000;
 
 // A muted input can still send a noise floor and clicks. Only 200 ms of signal within
 // one second counts as speech; it does not need to be continuous.
-const FRAME_SAMPLES = SAMPLE_RATE / 50; // 20 ms
 const WINDOW_FRAMES = 50;
-const SIGNAL_FRAMES = 10;
-/** In 16-bit steps, the first value over -60 dBFS. */
-const SIGNAL_PEAK = 33;
 /** Cover a one-shot sound, the playback queue and a delayed headset echo. */
 const ECHO_TAIL_SAMPLES = 1.5 * SAMPLE_RATE;
 
@@ -62,9 +58,12 @@ function alarmEcho(pcm: Buffer, end: number, nearFloor: boolean) {
 }
 
 export interface Clip {
-	/** Private WAV in the session's archive. Recordings are mono 24 kHz 16-bit; imports keep their format. */
+	/**
+	 * Private WAV in the session's archive. Recordings are mono 24 kHz 16-bit; imports keep their format.
+	 * Long pauses in a recording are capped at three seconds; `storeWav` then keeps the original separately.
+	 */
 	path: string;
-	/** Seconds. */
+	/** Seconds of audio in the file at `path`. */
 	duration: number;
 	/** Set on a new recording that is saved but short, almost silent or possibly incomplete. Text for the user. */
 	warning?: string;
@@ -81,7 +80,7 @@ export interface Recording {
 	 * Can settle before `stop()`, so attach handlers immediately.
 	 */
 	result: Promise<Clip | undefined>;
-	/** Seconds of audio received, at most 300. Stays 0 until the source sends audio. */
+	/** Seconds of audio received, at most 300, long pauses included. Stays 0 until the source sends audio. */
 	readonly seconds: number;
 	/** Peak of the newest audio chunk, on a 0 to 1 scale. */
 	readonly peak: number;
@@ -169,9 +168,21 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 		else if (lostInput) warnings.push("At least five seconds of audio were missing. Review this note before sending.");
 		if (failure) warnings.push(`The microphone failed, so the voice note can be incomplete: ${failure instanceof Error ? failure.message : failure}`);
 		try {
-			const audio = pcm.subarray(0, count * 2);
-			const path = storeWav(sessionId, Buffer.concat([wavHeader(audio.length), audio]), new Date());
-			const clip: Clip = { path, duration: count / SAMPLE_RATE };
+			const original = pcm.subarray(0, count * 2);
+			const savedAt = new Date();
+			let audio = capPauses(original);
+			let path: string | undefined;
+			if (audio !== original) {
+				try {
+					path = storeWav(sessionId, wavFile(audio), savedAt, wavFile(original));
+				} catch {
+					// Without a safe place for the original, the clip itself must have all of the audio.
+					audio = original;
+					warnings.push("Long pauses stay in this voice note, because its original could not be saved separately.");
+				}
+			}
+			path ??= storeWav(sessionId, wavFile(audio), savedAt);
+			const clip: Clip = { path, duration: audio.length / 2 / SAMPLE_RATE };
 			if (warnings.length) clip.warning = warnings.join(" ");
 			result.resolve(clip);
 		} catch (error) {
@@ -264,10 +275,10 @@ export function startRecording(microphone: Pick<typeof AudioCapture, "open">, se
 	};
 }
 
-function wavHeader(dataBytes: number): Buffer {
+function wavFile(audio: Buffer): Buffer {
 	const header = Buffer.alloc(44);
 	header.write("RIFF", 0);
-	header.writeUInt32LE(36 + dataBytes, 4);
+	header.writeUInt32LE(36 + audio.length, 4);
 	header.write("WAVEfmt ", 8);
 	header.writeUInt32LE(16, 16); // fmt chunk size
 	header.writeUInt16LE(1, 20); // PCM
@@ -277,6 +288,6 @@ function wavHeader(dataBytes: number): Buffer {
 	header.writeUInt16LE(2, 32); // bytes per frame
 	header.writeUInt16LE(16, 34); // bits per sample
 	header.write("data", 36);
-	header.writeUInt32LE(dataBytes, 40);
-	return header;
+	header.writeUInt32LE(audio.length, 40);
+	return Buffer.concat([header, audio]);
 }
