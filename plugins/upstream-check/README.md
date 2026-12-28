@@ -4,9 +4,9 @@
 
 **Git says “up to date.” Your teammate just merged nine commits.**
 
-At launch and on `/new`, [Oh My Pi](https://github.com/can1357/oh-my-pi) checks the remote and shows you what's missing. You decide when to update.
+At launch, on `/new` and after `/move` or `/cd`, [Oh My Pi](https://github.com/can1357/oh-my-pi) checks the remote and shows you what's missing. You decide when to update.
 
-[Install](#install) · [Example](#example) · [Next steps](#next-steps) · [What it reports](#what-it-reports) · [What it changes](#what-it-changes) · [Limits](#limits)
+[Install](#install) · [Example](#example) · [Changing directories](#changing-directories) · [Next steps](#next-steps) · [What it reports](#what-it-reports) · [What it changes](#what-it-changes) · [Limits](#limits)
 
 </div>
 
@@ -67,6 +67,19 @@ upstream-check: branch main is 9 commits behind origin/main. Update it with git 
 
 **Both are right.** Your local `main` matches your local copy of `origin/main`. The server is nine commits ahead of both. The old instructions still tell the agent to edit a file the next build will overwrite.
 
+## Changing directories
+
+Use `/move ../another-repo` or `/cd ../another-repo` to take the conversation with you. **You don't need `/new` to check the destination.** The old warning clears as soon as the directory changes, even if Git is still waiting for the old remote.
+
+| Where you go next | What appears above the input |
+| --- | --- |
+| A checkout that's up to date | Nothing. |
+| A different `main`, two commits behind | `upstream-check: branch main is 2 commits behind origin/main…` |
+| A directory outside Git | Nothing. |
+| You cancel the move or the directory doesn't change | The previous result stays. |
+
+The check follows OMP's working directory, not the text of a slash command. On hosts without location notifications, the plugin detects the change at the next agent turn instead.
+
 ## Next steps
 
 1. **Check that the checkout is safe to update.** In your own terminal, in the same checkout:
@@ -106,7 +119,7 @@ git log --oneline --left-right "HEAD...@{upstream}"
 
 ## What it reports
 
-**The warning is for you, not the agent.** It stays above the input until you start or resume another session. The first message waits for the check to finish, not for you to acknowledge the result. A warning won't cancel a prompt you've already sent.
+**The warning is for you, not the agent.** It stays above the input until the session or directory changes. The first message in the destination waits for the check to finish, not for you to acknowledge the result. A warning won't cancel a prompt you've already sent.
 
 | Situation | Result |
 | --- | --- |
@@ -133,19 +146,10 @@ The upstream is the branch Git tracks for your current branch. For example, if `
 
 ## Limits
 
-### `/move` and `/cd` do not repeat the check
-
-`/move` and its alias `/cd` keep the conversation and change the directory. The warning from the previous repository can stay on screen, and a slow check that started there can still finish after the move. If both branches are called `main`, the warning looks as if it is about the new one. This is tracked in [issue #2](https://github.com/Syncriix/omp-plugins/issues/2).
-
-Until that is fixed, do one of these after a move:
-
-- Run `/new` in the destination. This clears the old warning and checks the destination, but starts a fresh conversation.
-- To keep the conversation, ignore the warning. Run `git fetch` and then `git status` in the destination, in your own terminal.
-
 ### Timing
 
-- **One check per session.** This is not a background monitor. Run `/new` to check again. `/clear`, resuming and forking inside OMP do not repeat the check.
-- **10 seconds, downloads included.** Launch and `/new` return immediately. The first message waits for the check. On timeout, Git and its helpers get up to half a second more to exit. If the connection is slow or the update large, run `git fetch` in your terminal and then `/new`.
+- **Not a background monitor.** Launch, `/new` and directory changes start a check. Clearing, resuming or forking in the same directory does not. After pulling or switching branches in place, run `/new` to check again and reload project instructions.
+- **10 seconds per check, downloads included.** You can keep typing while Git runs. On timeout, Git and its helpers get up to half a second more to exit. If the connection is slow or the update large, run `git fetch` in your terminal and then `/new`.
 
 ### Other limits
 
@@ -154,7 +158,7 @@ Until that is fixed, do one of these after a move:
 - **Shallow clones** hide older commits that your branch and the upstream may share. If the check can tell that you are behind but not by how much, it leaves out the number. If it cannot tell at all, it suggests `git fetch --unshallow`.
 - **Branch names must be valid UTF-8.** Others are not checked.
 - **Windows:** when the check is stopped early, only Git itself is ended, not its helpers.
-- **Verified with** OMP 19.4.11 and Git 2.56.1 on Linux. Other versions and operating systems were not runtime-tested.
+- **Compatibility:** OMP 19.8.11 exposes the session manager's `onLocationChanged` notification at runtime. It's not part of the read-only extension type, so the plugin also compares directories before a turn.
 
 ## Development
 
@@ -164,7 +168,7 @@ From the root of this repository, with Node.js 24 or newer:
 node --test plugins/upstream-check/test/*.test.ts
 ```
 
-The tests run the extension against real Git repositories in a temporary directory and simulate OMP's session events.
+The tests use real Git repositories in a temporary directory and simulate OMP's session events, including moves while a remote is unresponsive. For a manual check, follow [Changing directories](#changing-directories) in a single OMP chat, using both command names.
 
 ## License
 
