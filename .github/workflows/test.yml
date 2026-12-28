@@ -35,7 +35,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.5.0'
-      - name: Load Native Voice and search synthetic sessions in stock OMP
+      - name: Check marketplace toggles and Native Voice in stock OMP
         run: |
           sdk=$(mktemp -d)
           (
@@ -44,6 +44,7 @@ jobs:
             bun add --exact --ignore-scripts '@oh-my-pi/pi-coding-agent@${{ matrix.omp }}'
           )
           export OMP_SDK_SRC="$sdk/node_modules/@oh-my-pi/pi-coding-agent/src"
+          bun --no-install test/marketplace.smoke.ts
           bun --no-install plugins/native-voice/test/stock-omp.smoke.ts
           bun test ./plugins/native-voice/test/archive-index.bun.ts
           bun --no-install plugins/native-voice/test/archive-omp.smoke.ts
