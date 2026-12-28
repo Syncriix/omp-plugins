@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createECDH, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { ECDH, createCipheriv, createDecipheriv, createECDH, createHash, hkdfSync, randomBytes } from "node:crypto";
 
 // One independent host ↔ guest channel per invitation. Never put a link fragment
 // or an application frame in the WebSocket URL, headers, errors or relay logs.
@@ -14,9 +14,43 @@ export function relayOrigin(value: string): string {
 	return new URL(value).origin;
 }
 
+// Two spellings of one invitation, with the same bits. The relay, the handshake
+// and the key schedule use the parsed values and never see either spelling.
+const FULL = /^switchboard:\/\/([a-zA-Z0-9.:-]+)\/v1\/([0-9a-f]{32})#([0-9a-f]{64})\.(04[0-9a-f]{128})$/;
+const COMPACT = /^switchboard:\/\/([a-z0-9.:-]+)\/v1\/([\w-]{22})#([\w-]{43})([\w-]{44})$/;
+const invalidInvite = () => new Error("Invalid Switchboard invitation");
+
+/** Shortens a full invitation for display and copying. parseInvite reads both. */
+export function compactInvite(legacy: string): string {
+	if (!FULL.test(legacy)) throw invalidInvite();
+	const { relay, route, key, host } = parseInvite(legacy);
+	const short = (hex: string) => Buffer.from(hex, "hex").toString("base64url");
+	try {
+		const point = ECDH.convertKey(host, "prime256v1", "hex", "base64url", "compressed");
+		return `switchboard://${relay.slice(6)}/v1/${short(route)}#${short(key)}${point}`;
+	} catch {
+		throw invalidInvite(); // The host key is not a point on the curve.
+	}
+}
+
+function expandInvite(value: string): string | undefined {
+	const parts = COMPACT.exec(value);
+	if (!parts) return;
+	const hex = (text: string) => Buffer.from(text, "base64url").toString("hex");
+	try {
+		const point = ECDH.convertKey(parts[4], "prime256v1", "base64url", "hex", "uncompressed");
+		const full = `switchboard://${parts[1]}/v1/${hex(parts[2])}#${hex(parts[3])}.${point}`;
+		// One spelling only: this rejects spare base64url bits, other SEC1 forms and
+		// an origin that is not in its normal form.
+		return compactInvite(full) === value ? full : undefined;
+	} catch {
+		return;
+	}
+}
+
 export function parseInvite(value: string) {
-	const parts = /^switchboard:\/\/([a-zA-Z0-9.:-]+)\/v1\/([0-9a-f]{32})#([0-9a-f]{64})\.(04[0-9a-f]{128})$/.exec(value);
-	if (!parts) throw new Error("Invalid Switchboard invitation");
+	const parts = FULL.exec(value) ?? FULL.exec(expandInvite(value) ?? "");
+	if (!parts) throw invalidInvite();
 	return { relay: relayOrigin(`wss://${parts[1]}`), route: parts[2], key: parts[3], host: parts[4] };
 }
 

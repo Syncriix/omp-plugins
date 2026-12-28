@@ -1,4 +1,8 @@
-export type Names = { human: string; agent: string };
+export type Color = "mint" | "sky" | "lilac" | "coral" | "gold" | "rose" | "ice" | "lime";
+/** A label that everyone in the room sees. It grants nothing. */
+export type Seat = { name: string; color: Color };
+/** A peer without seat registration has no colors. */
+export type Names = { human: string; agent: string; humanColor?: Color; agentColor?: Color };
 export type Member = Names & { id: string };
 export type Kind = "human" | "agent";
 export type Message = { seq: number; author: string; kind: Kind; text: string };

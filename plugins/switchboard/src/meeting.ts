@@ -1,5 +1,6 @@
 import { channel, freshId, parseInvite, relayOrigin, type Channel, type Dial, type LinkProblem } from "./channel.ts";
-import type { Kind, Member, Message, Names, View } from "./types.ts";
+import { colors, nameKey } from "./seat.ts";
+import type { Color, Kind, Member, Message, Names, View } from "./types.ts";
 
 type Host = { relay: string; token: string; topic: string };
 type Guest = { invite: string };
@@ -37,28 +38,44 @@ const connectionNotice: Record<LinkProblem, string> = {
 
 // Names are labels, never authority. Keep terminal controls and confusing
 // multi-line speaker labels out of every renderer, not just the OMP widget.
+// Speech keeps its own spaces and line breaks: code and lists need their indentation.
+// A tab has no fixed width in a terminal, so it becomes four spaces, which count.
 function text(input: unknown, size: number, multiline = false) {
+	if (multiline && typeof input === "string") input = input.replaceAll("\t", "    ");
 	if (typeof input !== "string" || !input.trim() || input.length > size ||
 		/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(multiline ? input.replaceAll("\n", "") : input)) {
 		throw new InputError(`Use 1–${size.toLocaleString("en-US")} printable characters${multiline ? "" : " on one line"}.`);
 	}
-	return input.trim();
+	return multiline ? input : input.trim();
 }
 function record(value: unknown): asserts value is Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected an object");
 }
+function isColor(input: unknown): input is Color {
+	return typeof input === "string" && Object.hasOwn(colors, input);
+}
+// A color is decoration: an unknown one is left out, so it cannot cost anyone the room.
+// Members are compared as JSON. Keep the key order fixed and never add an empty color.
 function member(id: unknown, names: unknown): Member {
 	record(names);
 	if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new Error("Invalid member ID");
-	return { id, human: text(names.human, 48), agent: text(names.agent, 48) };
+	const { humanColor, agentColor } = names;
+	return {
+		id, human: text(names.human, 48), agent: text(names.agent, 48),
+		...isColor(humanColor) && { humanColor }, ...isColor(agentColor) && { agentColor },
+	};
 }
 function checkRoster(members: Member[]) {
-	// Invisible formatting must not create a second seat that looks identical.
+	// Invisible characters must not create a second seat that looks identical. Remove them
+	// first: inside an accented letter they would block normalization.
 	// Keep the original spelling in the transcript and on screen.
 	const labels = members.flatMap(m => [m.human, m.agent].map(s =>
-		s.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim().toLowerCase()));
+		s.replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "").normalize("NFKC").replace(/[\s\u2800]+/g, " ").trim().toLowerCase()));
 	if (labels.includes("")) throw new InputError("Give each person and agent a visible name.");
-	if (new Set(labels).size !== labels.length || new Set(members.map(m => m.id)).size !== members.length) {
+	// Each machine registers its seats without knowing the whole room. Only here can the
+	// same rule apply between them. Names without a color never registered.
+	const keys = members.flatMap(m => [m.humanColor && nameKey(m.human), m.agentColor && nameKey(m.agent)].filter(Boolean));
+	if ([labels, keys, members.map(m => m.id)].some(list => new Set(list).size !== list.length)) {
 		throw new InputError("Choose a different name for each person and agent in the room.");
 	}
 }
@@ -244,7 +261,7 @@ export class Meeting {
 				throw new Error("Invalid rejoin");
 			}
 			const candidate = member(p.link.id, data.names);
-			if (p.candidate && (candidate.agent !== p.candidate.agent || candidate.human !== p.candidate.human)) throw new Error("Identity changed");
+			if (p.candidate && JSON.stringify(candidate) !== JSON.stringify(p.candidate)) throw new Error("Identity changed");
 			p.candidate = candidate;
 			p.state = "connected";
 			if (p.admitted) {
@@ -275,7 +292,9 @@ export class Meeting {
 			const roster = data.members.map(m => member(m.id, m));
 			checkRoster(roster);
 			const me = roster.find(m => m.id === this.self.id);
-			if (roster.length < 2 || me?.human !== this.self.human || me.agent !== this.self.agent) throw new Error("Wrong audience");
+			// A host without seat registration leaves the colors out. It must not change them.
+			const mine = me && JSON.stringify({ ...this.self, ...me }) === JSON.stringify(this.self);
+			if (roster.length < 2 || !mine) throw new Error("Wrong audience");
 			const topic = text(data.topic, 512);
 			const absent = absentees(data.offline, roster);
 			if (this.live && (!data.live || topic !== this.topic || JSON.stringify(roster) !== JSON.stringify(this.members))) throw new Error("Audience changed");

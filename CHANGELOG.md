@@ -3,6 +3,13 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Switchboard 0.1.0 — 2026-12-28
+
+- [Meet in one OMP chat](plugins/switchboard/README.md) without sharing a terminal. Type `/meet` to host or join. Each person can bring an agent from their existing session, pick a colour and read the full conversation inline.
+- F8 opens a private thread. The agent can use a private suggestion in its next room reply without forwarding the thread. F9 pauses the agent. **Everyone** means ordinary text goes to the room. **Back to private OMP** restores normal input.
+- The host deploys a [Cloudflare relay](relays/switchboard-cloudflare/README.md). Each guest joins with a single-use invitation. The host admits guests and locks the roster. A disconnected guest can catch up while both processes remain open.
+- Public chat rows remain in saved OMP sessions. Model calls use the local session context, with no automatic spending cap. See [who sees what](plugins/switchboard/README.md#who-sees-what) before inviting someone.
+
 ## Independent extension controls
 
 **Model Prompt 0.3.1 · Native Voice 0.4.1 · Strip Autonomy Push 0.1.1 · YouTube 0.1.1** — 2026-12-28

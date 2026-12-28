@@ -71,7 +71,7 @@ function operator(dial: Dial, { mode = "rpc", hostConfig }: { mode?: "rpc" | "tu
 			},
 			setWidget(_key: string, content?: string[] | (() => Node)) {
 				card = typeof content === "function" ? content() : undefined;
-				widget = card ? JSON.stringify(card, (_name, value) => typeof value === "function" ? value() ?? "" : value) : (content as string[] | undefined)?.join("\n") ?? "";
+				widget = card ? JSON.stringify(card, (key, value) => typeof value === "function" && key !== "onAction" ? value() ?? "" : value) : (content as string[] | undefined)?.join("\n") ?? "";
 			},
 			notify(message: string, level: string) { (level === "info" ? notices : warnings).push(message); },
 		},
@@ -82,10 +82,11 @@ function operator(dial: Dial, { mode = "rpc", hostConfig }: { mode?: "rpc" | "tu
 		},
 	};
 	registerSwitchboard({
+		registerMessageRenderer() {},
 		on(event: string, listener: unknown) { events.set(event, listener); },
 		registerCommand(name: string, value: unknown) { commands.set(name, value); },
 		registerShortcut(key: string, value: unknown) { shortcuts.set(key, value); },
-	} as ExtensionAPI, dial, hostConfig, async () => kit);
+	} as ExtensionAPI, dial, hostConfig, async () => kit, async () => false);
 	return {
 		ctx, turns, warnings, notices, asked, confirmations, hold,
 		approve(value: boolean) { confirm = value; },
@@ -601,7 +602,8 @@ test("an incomplete link is asked for again; only names a room accepted are offe
 	guest.asked.length = 0;
 	await guest.command("join", "", "", "");
 	assert.deepEqual(guest.asked.map(({ placeholder }) => placeholder), ["South", "Lily", undefined]);
-	assert.match(guest.asked[0].title, /^Your name in the room · 1 of 3\nPress Enter to keep “South”/);
+	assert.equal(guest.asked[0].title, "Your name in the room · 1 of 3");
+	assert.ok(guest.asked.every(item => !item.title.includes("\n")));
 });
 
 test("a different private session never offers the last operator's public identity", async () => {

@@ -36,7 +36,7 @@ const steps: [name: string, room: Room, mood: string, next: Action | undefined][
 	["an admitted guest dropped out", host(both, { connections: [{ ...joined, online: false, state: "waiting" }] }), "wait", "status"],
 	["everyone is in", host(both, { connections: [joined] }), "go", "start"],
 	["a second invitation is visible even after another guest joins", host(both, { connections: [joined, link({ invitation })] }), "go", "links"],
-	["the meeting is live", host({ ...both, phase: "live" }, { connections: [joined] }), "live", "say"],
+	["the meeting is live", host({ ...both, phase: "live" }, { connections: [joined] }), "live", "enter"],
 	["a live link broke", host({ ...both, phase: "live" }, { connections: [{ ...joined, online: false, state: "lost", problem: "closed" }] }), "fail", "reconnect"],
 	["the meeting is over", host({ ...both, phase: "ended", messages: [said] }), "wait", "transcript"],
 	["a guest contacts the relay", guest({ phase: "offline" }, { state: "connecting" }), "wait", undefined],
@@ -123,13 +123,13 @@ test("buttons appear only where they can be clicked; otherwise the card names th
 	const clicks: string[] = [];
 	const native = draw(room, true, action => clicks.push(action));
 	const buttons = native.filter(node => node.type === "button").map(node => node.props.actions!.click);
-	assert.deepEqual(buttons, ["say", "stop", "menu"]);
+	assert.deepEqual(buttons, ["enter", "stop", "menu"]);
 	for (const action of buttons) native[0].props.onAction!(action);
-	assert.deepEqual(clicks, ["say", "stop", ""]);
+	assert.deepEqual(clicks, ["enter", "stop", ""]);
 	assert.ok(native.some(node => node.props.spans?.some(span => span.t.includes("/switchboard"))), "keyboard users need the way in, too");
 	const plain = draw(room, false);
 	assert.ok(plain.every(node => node.type !== "button"));
-	assert.match(plain.flatMap(node => node.props.spans ?? []).map(span => span.t).join(""), /Aster ON[\s\S]*\/room <text>/);
+	assert.match(plain.flatMap(node => node.props.spans ?? []).map(span => span.t).join(""), /Aster ON[\s\S]*\/meet/);
 });
 
 test("a long message cannot grow the card", () => {

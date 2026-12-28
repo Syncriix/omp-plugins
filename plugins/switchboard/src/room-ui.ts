@@ -16,7 +16,7 @@ export type Room = {
 	connections: Meeting["connections"];
 };
 
-export type Action = "create" | "join" | "invite" | "links" | "admit" | "revoke" | "start" | "say" | "enable" | "stop" |
+export type Action = "create" | "join" | "invite" | "links" | "admit" | "revoke" | "start" | "say" | "enable" | "stop" | "enter" |
 	"pane" | "status" | "transcript" | "brief" | "audit" | "reconnect" | "leave";
 
 /** live: people can talk · go: ready for you · wait: nothing to do · act: needs your judgment · fail: broken */
@@ -120,7 +120,7 @@ export function describe(room: Room): Card {
 		return card("wait", hosting ? "Contacting your relay" : "Contacting the relay", "This usually takes a few seconds.");
 	}
 	if (view.phase === "live") {
-		return card("live", "Live", last ? "" : "Nobody has spoken yet.", "say");
+		return card("live", "Live", "Use /meet to enter the conversation. Your composer is still private.", "enter");
 	}
 	if (!hosting) {
 		if (view.phase === "offline") return card("wait", "Catching up", "Getting the messages you missed.");
@@ -151,27 +151,28 @@ export function choice(action: Action, room?: Room): { label: string; descriptio
 		create: ["Host a meeting", "Open a private lobby. Requires a relay."],
 		join: ["Join a meeting", "Use a link from the host. No account needed."],
 		invite: ["Create a guest link", "Connect to the relay for one guest."],
-		links: ["Show guest links", "Send each one privately. Anyone who has a link can use it first."],
+		links: ["Copy guest link", "Send one link per person in a private chat."],
 		admit: ["Check who wants to join", "Compare fingerprints, then decide."],
 		revoke: ["Remove a guest or link", "Takes effect at once. Possible until the meeting starts."],
 		start: ["Start the meeting", "Locks the guest list and cancels unused links. Agents stay off."],
+		enter: ["Enter chat", "Choose whether to bring your agent. Enter sends to the room."],
 		say: ["Speak to everyone", "Write one public message. Nothing goes out while you type."],
 		enable: [`Let ${agent} speak`, "First shows who hears it, what it may reveal and what it costs."],
 		stop: [`Stop ${agent}`, "Takes effect at once. F9 does the same."],
 		pane: ["Open the room beside OMP", "Gives you a command for a second terminal with the live conversation."],
 		status: [room?.view.phase === "live" ? "Who is here" : "People and fingerprints", "Names, connections and the fingerprints to compare."],
-		transcript: ["Read the transcript", "Everything said so far. Kept only in memory, until you leave."],
+		transcript: ["Room transcript", "Copy the shared messages."],
 		brief: [`Brief ${agent}`, "Private guidance for this meeting. Saving turns the agent off."],
 		audit: [`What ${agent} used`, "Each request with its time, tokens and estimated cost."],
 		reconnect: ["Try again", "Reconnect without creating another link."],
-		leave: [room?.hosting ? "Close the room" : "Leave the room", "Deletes the transcript on this machine."],
+		leave: [room?.hosting ? "End meeting for everyone" : "Leave meeting", "Disconnect from the relay."],
 	} satisfies Record<Action, [string, string]>)[action];
 	return { label, description };
 }
 
 /** The shortest way to type an action. */
 export function typed(action: Action) {
-	return action === "say" ? "/room <text>" : `/switchboard ${action}`;
+	return action === "enter" ? "/meet" : action === "say" ? "/room <text>" : `/switchboard ${action}`;
 }
 
 /** What makes sense now, the next step first and leaving last. Every slash command still works. */
@@ -208,7 +209,7 @@ export function lines(room: Room): string[] {
 	const { phase } = room.view;
 	return [
 		["Switchboard", phase, topic].filter(Boolean).join(" · "),
-		mood === "live" ? detail : `${state}. ${detail}`,
+		mood === "live" ? "" : `${state}. ${detail}`,
 		speech,
 		facts.join(" · "),
 		next ? `Next: ${choice(next, room).label} (${typed(next)})` : "",

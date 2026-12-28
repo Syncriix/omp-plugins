@@ -107,7 +107,7 @@ export async function openPane(actions: Actions, initial: View): Promise<Pane> {
 	}
 	function say(value: string) {
 		if (outgoing) return; // The pane waits for each answer.
-		const text = value.trim();
+		const text = value.replaceAll("\t", "    ").trim();
 		outgoing = { text, after: view.messages.at(-1)?.seq ?? 0 };
 		if (view.phase !== "live") return settle(`Not sent: ${CLOSED[view.phase]}. Draft kept.`);
 		if (text.length > MAX_SPEECH) return settle(`Not sent: ${text.length} of ${MAX_SPEECH} characters. Draft kept.`);

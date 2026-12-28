@@ -2,7 +2,10 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionUiFactory } from "@oh-my-pi/pi-coding-agent";
-import { parseInvite, relayOrigin, type Dial } from "./channel.ts";
+import { compactInvite, parseInvite, relayOrigin, type Dial } from "./channel.ts";
+import { copyInvite } from "./copy.ts";
+import { howItWorks, meetingChat, setupSeats, type Chat } from "./chat.ts";
+import { registerTranscript } from "./inline.ts";
 import { createDiscussion, type Discussion } from "./discussion.ts";
 import { InputError, Meeting } from "./meeting.ts";
 import { openPane, type Pane } from "./pane.ts";
@@ -56,6 +59,9 @@ type Session = {
 	sessionId: string;
 	room: Meeting;
 	discussion: Discussion;
+	chat?: Chat;
+	menuOpen: boolean;
+	copyNext: boolean;
 	pane?: Pane;
 	guidance: string;
 	audit: string[];
@@ -77,15 +83,16 @@ function snapshot({ room, discussion, audit }: Session): Room {
 }
 
 /** `run` starts an operator action from a click on the card. */
-function bind(ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined, run: (action: string) => void): Session {
+function bind(pi: ExtensionAPI, ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined, run: (action: string) => void): Session {
 	const ui = ctx.ui;
 	const sessionId = ctx.sessionManager.getSessionId();
 	const session: Session = {
-		sessionId, room, guidance: "", audit: [], unsent: "", consent: new AbortController(),
+		sessionId, room, guidance: "", audit: [], unsent: "", consent: new AbortController(), menuOpen: false, copyNext: false,
 		discussion: createDiscussion({
 			get extra() { return session.guidance; },
-			audit(through) {
-				session.audit.push(`${new Date().toISOString()} · request through #${through}`);
+			changed() { session.render(); },
+			audit(through, kind) {
+				session.audit.push(`${new Date().toISOString()} · ${kind ?? "room"} request through #${through}`);
 				session.render();
 			},
 			run(options) {
@@ -114,7 +121,11 @@ function bind(ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined,
 		}),
 		render() {
 			const now = snapshot(session);
-			ui.setWidget("switchboard", kit ? () => paint(kit, now, run) as ReturnType<ExtensionUiFactory> : lines(now));
+			if (session.chat?.active) {
+				session.chat.update(session.menuOpen);
+			} else {
+				ui.setWidget("switchboard", kit ? () => paint(kit, now, run) as ReturnType<ExtensionUiFactory> : lines(now));
+			}
 			session.pane?.update({ ...now.view, agentEnabled: now.speaking });
 		},
 		revoke() {
@@ -128,17 +139,22 @@ function bind(ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined,
 		},
 		dispose() {
 			session.revoke();
+			session.discussion.dispose();
+			session.chat?.close();
 			room.close();
 			session.pane?.close();
 			ui.setWidget("switchboard", undefined);
 		},
 	};
+	if (ctx.mode === "tui") session.chat = meetingChat(pi, ctx, room, session.discussion);
 	session.discussion.update(room.view);
 	return session;
 }
 
-/** Operator-only entry points. No model tools, chat input hooks or transcript writes. */
-export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = readHost, nodes = loadKit) {
+/** The operator must explicitly enter inline mode before ordinary text can go to a room. */
+export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = readHost, nodes = loadKit, copy = copyInvite) {
+	registerTranscript(pi);
+	let setupAbort: AbortController | undefined;
 	let active: Session | undefined;
 	let generation = 0;
 	/** Names of the operator's last room in this process, offered for the next one. Never stored. */
@@ -146,6 +162,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	/** Operator commands in progress, usually an open dialog. A click on the card must not stack another. */
 	let running = 0;
 	function clear() {
+		setupAbort?.abort();
 		generation++;
 		const old = active;
 		active = undefined;
@@ -155,8 +172,12 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	// operator typed stay, but the agent's private context changed, so it needs new approval.
 	function transition(_event: unknown, ctx: ExtensionContext) {
 		if (ctx.agent.kind !== "main") return;
-		if (active?.sessionId === ctx.sessionManager.getSessionId()) active.stop();
-		else {
+		if (active?.sessionId === ctx.sessionManager.getSessionId()) {
+			// A rewind or retry can restore and auto-submit an old private prompt.
+			// The meeting stays connected, but only /meet may take the composer again.
+			active.chat?.back();
+			active.stop();
+		} else {
 			names = undefined;
 			clear();
 		}
@@ -168,6 +189,42 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	pi.on("session_shutdown", (_event, ctx) => {
 		if (ctx.agent.kind === "main") clear();
 	});
+	pi.on("input", (event, ctx) => active?.chat?.input(event, ctx));
+
+	async function copyLink(s: Session, ctx: ExtensionContext, link: string) {
+		const compact = compactInvite(link);
+		const copied = await copy(compact);
+		if (s !== active || !s.room.connections.some(p => p.invitation === link)) return;
+		if (copied) ctx.ui.notify("Invite copied. Send it privately to one guest.", "info");
+		else await ctx.ui.editor("Copy the whole invite privately", compact);
+	}
+
+	async function enter(s: Session, ctx: ExtensionCommandContext) {
+		const { signal } = s.consent;
+		const { room } = s;
+		const others = room.view.members.filter(m => m.id !== room.self.id);
+		const label = `Join with ${room.self.agent}`;
+		const title = others.length === 1 ? `${others[0].human} & ${others[0].agent}` : `${others.length} guests and their agents`;
+		while (s === active && !signal.aborted && room.view.phase === "live") {
+			const selection = await ctx.ui.select(title, [
+				{ label, description: "Uses your session and model. No spending cap. F9 pauses." },
+				{ label: "Just me", description: "Enter sends to everyone. Your agent stays quiet." },
+				"Who is here", "How it works",
+			], { initialIndex: 1, signal });
+			if (!selection || active !== s || signal.aborted || room.view.phase !== "live") return;
+			if (selection === "How it works") { await howItWorks(ctx); continue; }
+			if (selection === "Who is here") { await ctx.ui.editor("Everyone in this meeting", audience(room.view)); continue; }
+			if (selection !== label && selection !== "Just me") return;
+			if (selection === label && !ctx.runEphemeralTurn) throw new InputError("This provider needs a tool-free side turn. Choose Just me.");
+			s.chat!.enter();
+			if (!s.chat!.active) return;
+			ctx.ui.setWidget("switchboard", undefined);
+			if (selection === label) s.discussion.enable();
+			else s.revoke();
+			s.render();
+			return;
+		}
+	}
 
 	async function command(action: string, ctx: ExtensionCommandContext, speech?: string) {
 		if (!ctx.hasUI || ctx.agent.kind !== "main") return;
@@ -187,14 +244,33 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		// OMP opens a confirmation on "Yes", and long details can scroll. A repeated Enter must not approve it.
 		const confirm = (title: string, message: string, signal?: AbortSignal) => ui.confirm(title, message, { initialIndex: 1, signal });
 		const s = active;
-		if (!action) {
+		const quick = tui && action === "meet";
+		if (quick && s?.chat?.active) {
+			const live = s.room.view.phase === "live";
+			const toggle = s.discussion.enabled ? "stop" : "enable";
+			const options = [
+				...(live ? [[toggle, `${toggle === "stop" ? "Pause" : "Bring in"} ${s.room.self.agent}`]] : []),
+				...(s.room.connections.some(p => p.state === "lost") ? [["reconnect", "Reconnect"]] : []),
+				["status", "Who is here"], ["brief", "Private guidance"], ["audit", "Model usage"],
+				["back", "Back to private OMP"], ["help", "How it works"],
+				["leave", s.room.host ? "End meeting for everyone" : "Leave meeting"],
+			];
+			const selected = await ui.select(s.room.view.topic, options.map(([, name]) => name), { initialIndex: 1 });
+			if (!selected || stale()) return;
+			action = options.find(([, label]) => label === selected)?.[0] ?? "";
+			if (!action) return;
+		} else if (quick && s?.room.view.phase === "live") {
+			return enter(s, ctx);
+		} else if (quick && !s) {
+			const choice = await ui.select("Switchboard", ["Start a meeting", "Join a meeting", "How it works"]);
+			if (!choice || stale()) return;
+			if (choice === "How it works") return howItWorks(ctx);
+			action = choice === "Start a meeting" ? "create" : "join";
+		} else if (!action || action === "meet") {
 			const now = s && snapshot(s);
 			const options = actions(now);
 			const items = options.map(option => choice(option, now));
-			const card = now && describe(now);
-			const intro = card ? `${card.state}. ${card.detail}`
-				: "Meet with people and their agents.\nYou decide when your agent can speak.";
-			const picked = await ui.select(tui ? `Switchboard\n${intro}` : "Switchboard", items);
+			const picked = await ui.select("Switchboard", items);
 			if (!picked || stale()) return;
 			// RPC clients may still answer with the action's name.
 			action = options[items.findIndex(item => item.label === picked)] ?? picked;
@@ -204,27 +280,29 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			// Find a missing relay before asking for anything.
 			const setup = action === "create" ? hostConfig() : undefined;
 			const kit = tui ? await nodes() : undefined;
-			// A terminal has one title row. Tern has room for an explanation under it.
-			const native = kit?.nativeSupports("input");
-			const ask = async (title: string, detail: string, last?: string) => {
-				const answer = await ui.input(native ? `${title}\n${last ? `Press Enter to keep “${last}”.` : detail}` : title, last);
+			const registration = new AbortController();
+			setupAbort = registration;
+			const seats = quick ? await setupSeats(ctx, names, registration.signal, !!setup) : undefined;
+			if (quick && (!seats || stale() || registration.signal.aborted)) return;
+			const ask = async (title: string, last?: string) => {
+				const answer = await ui.input(title, last);
 				return answer === undefined ? undefined : answer.trim() || last;
 			};
-			const human = await ask(heading("Your name in the room · 1 of 3", "Your public human name"), "Everyone in the room sees it.", names?.human);
+			const human = seats?.names.human ?? await ask(heading("Your name in the room · 1 of 3", "Your public human name"), names?.human);
 			if (!human || stale()) return;
-			const agent = await ask(heading("Your agent’s name · 2 of 3", "Your public agent name (initially off)"), "Everyone sees it. The agent cannot speak until you turn it on.", names?.agent);
+			const agent = seats?.names.agent ?? await ask(heading("Your agent’s name · 2 of 3", "Your public agent name (initially off)"), names?.agent);
 			if (!agent || stale()) return;
 			let options;
 			if (setup) {
-				const topic = await ask(heading("What are you meeting about? · 3 of 3", "Meeting topic and purpose"), "Guests see it after you let them in.");
+				const topic = seats?.topic ?? await ask(heading("What are you meeting about? · 3 of 3", "Meeting topic and purpose"));
 				if (!topic || stale()) return;
 				options = { ...setup, topic };
 			} else {
 				let invite, relay;
 				while (!relay) {
-					const title = heading("Paste the host’s link · 3 of 3", "Paste your private Switchboard invitation");
-					// Copied out of a terminal, a long link carries line breaks and the dialog's frame and caret.
-					invite = (await ui.input(native ? `${title}\nThe whole link, from switchboard:// to the end. You check the relay next.` : title, undefined, { secret: true }))?.replace(/[\s|\u2500-\u259f]/g, "");
+					const title = heading("Paste your private invitation", "Paste your private Switchboard invitation");
+					// A link copied out of a terminal can include the dialog's frame and caret.
+					invite = (await ui.input(title, undefined, { secret: true }))?.replace(/[\s|\u2500-\u259f]/g, "");
 					if (!invite || stale()) return;
 					try { ({ relay } = parseInvite(invite)); } catch {
 						const incomplete = "That link is not complete. Copy all of it, from switchboard:// to the last character.";
@@ -232,31 +310,41 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 						ui.notify(incomplete, "warning");
 					}
 				}
-				if (!await confirm("Contact this relay?", `${relay}\nContinue only if the host told you to expect this address.\n\nShare ${JSON.stringify([human, agent])} with the host and, if admitted, other participants. Your agent stays off.\nThe relay sees your network address, not your names or messages.`)) return;
+				if (!await confirm("Contact this relay?", `${relay}\nShare ${human} and ${agent} with this room. Your agent starts off.`)) return;
 				options = { invite: invite! };
 			}
 			if (stale()) return;
-			const room = new Meeting({ human, agent }, options, {
+			const identity = seats?.names ?? { human, agent };
+			const room = new Meeting(identity, options, {
 				update(view) {
 					if (active?.room !== room) return;
 					if (view.phase === "offline" || view.phase === "ended") active.revoke();
 					active.discussion.update(view);
 					active.render();
+					if (active.copyNext) {
+						const link = room.connections.find(p => p.invitation)?.invitation;
+						if (link || room.connections.some(p => p.state === "lost")) active.copyNext = false;
+						if (link) void copyLink(active, ctx, link).catch(() => ui.notify("Copy the invite with /switchboard links.", "warning"));
+					}
 				},
 				notice(message: string, covered?: boolean) {
 					// The card already shows it. Repeating it would fill the operator's private transcript.
 					if (active?.room === room && !(tui && covered)) ui.notify(message, "info");
 				},
 			}, dial);
-			names = { human, agent }; // Only names the room accepted are safe to show again.
+			names = identity;
 			generation++;
-			active = bind(ctx, room, kit, next => {
+			active = bind(pi, ctx, room, kit, next => {
 				// A late click can come from a card whose room or OMP session is already gone.
 				if (active?.room !== room || ctx.sessionManager.getSessionId() !== sessionId) return;
 				// Stopping must not wait behind a dialog or another action.
 				if (next === "stop") active.stop();
-				else if (!running) void handle(next, ctx);
+				else if (!running) void handle(next === "" ? "meet" : next, ctx);
 			});
+			if (setup && quick) {
+				active.copyNext = true;
+				room.invite();
+			}
 			active.render();
 			return;
 		}
@@ -265,6 +353,14 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		const view = room.view;
 		const me = room.self.agent;
 		switch (action) {
+			case "enter": if (tui) await enter(s, ctx); break;
+			case "help": await howItWorks(ctx); break;
+			case "back": {
+				if (ui.getEditorText().trim()) throw new InputError("Finish the draft before switching to private OMP.");
+				s.chat?.back();
+				s.stop();
+				break;
+			}
 			case "status": {
 				const now = snapshot(s);
 				const links = room.connections.map(p => `${p.candidate?.human ?? (room.host ? "Unused link" : "Host")} · ${p.state === "lost" ? `lost: ${problem(p.problem, now).state}` : p.state} · ${p.fingerprint || "not paired"}`);
@@ -279,7 +375,8 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			case "links": {
 				const links = room.connections.flatMap(p => p.invitation ? [p.invitation] : []);
 				if (!links.length) return ui.notify("There is no unused link. Create one with /switchboard invite.", "info");
-				await ui.editor(heading("Guest links\nGive each person their own link, in a private chat. Anyone who has a link can use it first.", "Copy one private invitation per guest · edits ignored"), links.join("\n\n"));
+				if (tui && links.length === 1) return copyLink(s, ctx, links[0]);
+				await ui.editor(heading("Copy one link per guest", "Copy one private invitation per guest · edits ignored"), links.join("\n\n"));
 				break;
 			}
 			case "admit":
@@ -297,9 +394,18 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				const who = peer.candidate ? `${JSON.stringify(peer.candidate.human)} with agent ${JSON.stringify(peer.candidate.agent)}\n\n` : "";
 				const title = admit ? "Let this guest in?" : who ? "Remove this guest?" : "Cancel this unused link?";
 				const verify = who + (admit
-					? `Anyone can type a name. Ask them, by phone or in a chat you already trust, what they see. If it is different, choose No and remove them.\n\nCompare this fingerprint privately first:\n${peer.fingerprint}`
+					? `Compare this fingerprint privately first:\n${peer.fingerprint}`
 					: "The link stops working at once. To invite someone again, create a new link.");
-				if (await confirm(title, verify) && !stale()) room.decide(peer.id, admit);
+				if (await confirm(title, verify) && !stale()) {
+					room.decide(peer.id, admit);
+					if (quick && admit && room.connections.every(p => p.online && p.admitted)) {
+						if (await confirm("Start the meeting?", "Lock the guest list and choose who speaks.") && !stale()
+							&& room.connections.every(p => p.online && p.admitted)) {
+							room.start();
+							await enter(s, ctx);
+						}
+					}
+				}
 				break;
 			}
 			case "start": {
@@ -307,18 +413,14 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				if (!await confirm(heading("Start and lock the guest list?", "Lock audience and discard unused invitations?"), `${audience(view)}\n\nNobody can join after this. Unused links stop working. Agents stay off until their owners turn them on.`) || stale()) return;
 				if (JSON.stringify(view.members) !== JSON.stringify(room.view.members)) return ui.notify("The audience changed. Review it and start again.", "warning");
 				room.start();
+				if (quick) await enter(s, ctx);
 				break;
 			}
 			case "enable": {
 				if (view.phase !== "live") return ui.notify(`${me} can speak only while the meeting is live.`, "warning");
 				if (!ctx.runEphemeralTurn) return ui.notify("This OMP cannot run a separate turn for the room, so your agent cannot speak here. You still can.", "warning");
-				// Short enough to show with a small audience on one page: cost and stop keys must not hide behind a scroll.
-				const warning = `${audience(view)}\n\n` + [
-					`${me} may speak freely to them without asking you.`,
-					`The provider gets your existing private context. ${me} may disclose it.`,
-					"Tool-free requests have no spending cap.",
-					"F9 in OMP's composer or Ctrl-G in the pane stops it at once. /switchboard stop waits if OMP is compacting.",
-				].join("\n");
+				const warning = tui ? `${me} can speak from this session. No spending cap. F9 pauses.`
+					: `${audience(view)}\n${me} may speak using your private context. Tool-free requests have no spending cap.`;
 				const { signal } = s.consent;
 				const approved = await confirm(heading("Let your agent speak in this room?", "Enable autonomous speech for this meeting?"), warning, signal);
 				if (signal.aborted) return ui.notify("Approval withdrawn: your agent was stopped, or the meeting or OMP session changed. The agent is off.", "warning");
@@ -329,7 +431,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				break;
 			}
 			case "brief": {
-				const extra = await ui.editor(heading("Private guidance for your agent\nOnly your agent gets it. Saving turns the agent off.", "Private guidance for your agent · saving stops automatic replies"), s.guidance);
+				const extra = await ui.editor(heading("Private guidance · saving pauses replies", "Private guidance for your agent · saving stops automatic replies"), s.guidance);
 				if (extra === undefined || stale()) return;
 				if (discussion.enabled) ui.notify(`Guidance saved. ${me} is off now; turn it on again when you are ready.`, "info");
 				s.stop();
@@ -337,7 +439,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				break;
 			}
 			case "say": {
-				const message = speech?.trim() || await ui.editor(heading(`Public message to everyone · ${view.phase}\nThe room gets it when you submit, not while you type.`, `Public message to the entire room · ${view.phase}`), s.unsent);
+				const message = speech?.trim() ? speech : await ui.editor(heading("Send to everyone", "Public message to the entire room"), s.unsent);
 				if (!message?.trim() || stale()) return;
 				try { room.say("human", message); } catch (error) {
 					s.unsent = message;
@@ -357,8 +459,8 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				} else if (!states.includes("lost")) ui.notify("Your side is connected. A guest who is away reconnects from their side.", "info");
 				break;
 			}
-			case "audit": await ui.editor(heading("What your agent used\nTimes, tokens and cost, as far as your provider reports them.", "Local inference requests · edits ignored"), s.audit.join("\n")); break;
-			case "transcript": await ui.editor(heading("Room transcript\nCopy what you need. It is deleted when you leave.", "Room transcript · edits ignored"), transcript(view).join("\n")); break;
+			case "audit": await ui.editor(heading("Model usage · estimated cost", "Local inference requests · edits ignored"), s.audit.join("\n")); break;
+			case "transcript": await ui.editor("Room transcript · edits ignored", transcript(view).join("\n")); break;
 			case "pane": {
 				if (!s.pane) {
 					const pane = await openPane({
@@ -370,7 +472,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 					s.pane = pane;
 					pane.update({ ...room.view, agentEnabled: discussion.enabled });
 				}
-				await ui.editor(heading("Show the room beside OMP\nOpen a split on this machine and run this command there. In Tern on Windows: Ctrl+Shift+Enter. What you enter there is public.", "Run in a new Tern split or sibling terminal · same user"), s.pane.command);
+				await ui.editor(heading("Paste in a second terminal · Enter is public", "Run in a new Tern split or sibling terminal · same user"), s.pane.command);
 				break;
 			}
 			case "leave": {
@@ -378,7 +480,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				if (tui && (view.messages.length || (view.phase !== "ended" && view.members.length > 1))) {
 					const lost = [
 						view.phase !== "ended" && (room.host ? "This ends the meeting for everyone." : "You cannot come back with the same link."),
-						view.messages.length && "The transcript on this machine is deleted. Copy what you need first.",
+						view.messages.length && "The room closes locally. Messages shown in OMP stay in saved sessions.",
 					].filter(Boolean).join("\n");
 					if (!await confirm(room.host ? "Close the room?" : "Leave the room?", lost) || stale()) return;
 				}
@@ -391,16 +493,33 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 
 	async function handle(action: string, ctx: ExtensionCommandContext, speech?: string) {
 		running++;
-		try { await command(action, ctx, speech); } catch (error) {
+		if (active) active.menuOpen = true;
+		try {
+			active?.chat?.update(true);
+			await command(action, ctx, speech);
+		} catch (error) {
 			// UI/transport errors can contain paths, dialogue input or credentials. Only our own guidance is safe to show.
 			ctx.ui.notify(error instanceof InputError ? error.message : "That did not work. Open /switchboard to see the room and the next step.", "error");
 		} finally {
 			running--;
+			setupAbort = undefined;
+			if (active && !running) { active.menuOpen = false; active.chat?.update(false); }
 		}
 	}
+	pi.registerCommand("meet", {
+		description: "Start, join or leave a Switchboard chat",
+		async handler(args, ctx) {
+			if (args.trim() !== "whisper") return handle(args.trim() || "meet", ctx);
+			if (ctx.mode !== "tui" || ctx.agent.kind !== "main" || !ctx.hasUI) return;
+			if (!active?.chat?.active || active.sessionId !== ctx.sessionManager.getSessionId()) {
+				return ctx.ui.notify("Enter a live chat with /meet first.", "info");
+			}
+			active.chat.flip();
+		},
+	});
 	pi.registerCommand("switchboard", {
 		description: "Open or manage an encrypted meeting (agents off until explicitly enabled)",
-		handler: (args, ctx) => handle(args.trim(), ctx),
+		handler: (args, ctx) => handle(args.trim() || "meet", ctx),
 	});
 	pi.registerCommand("room", {
 		description: "Publish a complete human message to your live Switchboard room",
@@ -409,7 +528,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	// OMP queues a typed command until compaction ends. A shortcut runs at once.
 	pi.registerShortcut("f9", {
 		description: "Stop your Switchboard agent immediately",
-		handler: () => active?.stop(),
+		handler: () => { setupAbort?.abort(); active?.stop(); },
 	});
 }
 
