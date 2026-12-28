@@ -2,19 +2,36 @@ import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { listClips } from "./archive.ts";
 import type { Mode, NativeMeter, VoiceControls, VoiceHost } from "./host.ts";
-import { recordingRows } from "./meter.ts";
+import { recordingRows, type MicState } from "./meter.ts";
 import type { Clip, Recording } from "./recorder.ts";
+import { EARLY_MUTE_MS, STARTUP_LIMIT_MS, type Alarm } from "./alarm.ts";
+import { registerSearchTool } from "./search-tool.ts";
+import { createTranscriber, type Transcriber } from "./transcription.ts";
+import { TRANSCRIPT_ENTRY } from "./transcripts.ts";
+import { createVoiceArchive } from "./voice-archive.ts";
+import { followVoice, voiceSearchDialog } from "./voice-history.ts";
+import { createVoiceSearch, type VoiceSearch } from "./voice-search.ts";
 
 const WIDGET = "native-voice";
 const COMMANDS = [
 	{ value: "help", description: "Check this model and the available recording controls" },
 	{ value: "list", description: "Choose a saved voice note from this chat" },
 	{ value: "recover", description: "Attach the latest note, or give its number from /voice list" },
+	{ value: "transcripts", description: "Read machine transcripts of this branch's sent notes, or search them" },
+	{ value: "search", description: "Find spoken words in the saved chats of this project" },
+	{ value: "search --all", description: "Find spoken words in the saved chats of all projects" },
+	{ value: "index", description: "Refresh voice matches in OMP Archive (requires opt-in)" },
+	{ value: "index clear", description: "Remove Native Voice matches from Archive and pause indexing" },
+	{ value: "retry", description: "Transcribe this branch's sent notes that have no transcript yet" },
 	{ value: "cancel", description: "Keep the recording on disk without attaching it" },
 ];
 const REPEAT_GAP_MS = 250;
 // Tern can report hold-end just before the Esc or other key that ended the hold.
 const RELEASE_GRACE_MS = 120;
+/** This much digital silence or stream stall is a lost signal, not a pause between words. */
+const LOST_MS = 1_000;
+/** A live microphone without any speech for this long is possibly the wrong one. */
+const QUIET_MS = 5_000;
 
 // Tern and other terminals can send legacy keys or CSI sequences. Strip lock flags,
 // not actual modifiers. Never mistake Alt+F4 or a key-up report for F4.
@@ -37,11 +54,41 @@ function recordingControl(raw: string) {
 
 type Connect = (ctx: ExtensionContext, controls: VoiceControls) => Promise<VoiceHost>;
 
-export function registerVoice(pi: ExtensionAPI, record: (session: string) => Recording, connect?: Connect) {
+export interface Alerts {
+	create(on: {
+		/** An alarm, also a single reminder. */
+		start(kind: "continuous" | "reminder"): void;
+		error(error: Error): void;
+		/** The microphone is live. Runs before the ready sound, which is not an alarm. */
+		ready(): void;
+		readyError(error: Error): void;
+	}): Alarm;
+}
+
+export function registerVoice(pi: ExtensionAPI, record: (session: string) => Recording, connect?: Connect, alerts?: Alerts,
+	transcriber: Transcriber = createTranscriber(), search: VoiceSearch = createVoiceSearch(() => pi.pi)) {
 	let active: { end(): void; keep(quiet?: boolean): void; key(): void } | undefined;
 	let host: VoiceHost | undefined;
 	let inAgentView = false;
+	let binding = 0;
 	let waiting: Clip | undefined;
+	// A custom entry is saved with the session. Unlike a message, it adds no turn and never reaches the model.
+	const archive = createVoiceArchive(pi);
+	function refreshWords() {
+		if (inAgentView) return;
+		try { host?.inline?.refresh(); } catch { /* A failed redraw must not stall the queue. */ }
+	}
+	const history = followVoice(transcriber, () => inAgentView, data => pi.appendEntry(TRANSCRIPT_ENTRY, data), () => {
+		archive.changed();
+		refreshWords();
+	}, refreshWords);
+	const finder = voiceSearchDialog(search, ctx => {
+		if (!history.mainView(ctx)) return false;
+		if (!active) return true;
+		ctx.ui.notify("Finish the current recording first.", "warning");
+		return false;
+	}, raw => recordingControl(raw) === "keep");
+	const agentSearch = registerSearchTool(pi, search);
 
 	function permitted(ctx: ExtensionContext) {
 		if (!ctx.hasUI || ctx.mode !== "tui" || !ctx.ui.composer) {
@@ -94,19 +141,84 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 		}
 		let stopping = false;
 		let auto = mode === "hold";
+		const started = performance.now();
+		let lastAudio = started;
+		let received = 0;
+		/** The microphone was live at least once in this recording. */
+		let proven = false;
+		let spoken = false;
+		/** No signal now. Only new proof of a live microphone clears this, so a click does not. */
+		let missing = false;
+		let warned = false;
+		let speakerFailed = false;
+		const alarm = alerts?.create({
+			start() {
+				// A speaker can bleed into its own microphone. Even if the signal
+				// later recovers, an alarm must never authorize sending the draft.
+				auto = false;
+				warned = true;
+				missing = true;
+				recording.alarmStarted();
+			},
+			error(error) {
+				speakerFailed = true;
+				ui.notify(`Mic alarm unavailable: ${error.message}. Check the recording meter.`, "error");
+			},
+			ready() {
+				// Good news, not an alarm: a hold can still send. Only its echo must not pass as speech.
+				recording.cueStarted();
+			},
+			readyError(error) {
+				ui.notify(`Ready sound unavailable: ${error.message}. The recording continues.`, "warning");
+			},
+		});
+		const silence = () => {
+			if (stopping) return;
+			stopping = true;
+			alarm?.close();
+		};
 		let repeat: Timer | undefined;
 		let grace: Timer | undefined;
 		let keep = false;
 		let quiet = false;
 		let lastRow: string | undefined;
 		const draw = () => {
-			const { seconds, peak, noSignal } = recording;
-			meter?.level(peak);
-			const [row] = recordingRows({ mode, seconds, peak, noSignal, stopping, native: meter?.native });
+			if (stopping) return;
+			const { seconds, peak, noSignal, signal, ready, liveMs, silenceMs } = recording;
+			const now = performance.now();
+			const elapsedMs = now - started;
+			const inputMs = seconds * 1_000;
+			if (received !== seconds) {
+				lastAudio = now;
+				received = seconds;
+			}
+			// A stalled stream has no sample clock. Do not count opening time as muted audio.
+			const stallMs = now - lastAudio;
+			const stalled = stallMs >= LOST_MS;
+			// The recorder can only drop old signal when new audio arrives.
+			const live = ready && !stalled;
+			const speech = signal && !stalled;
+			// A stall can follow digital silence, so the two add up.
+			const missingMs = silenceMs + stallMs;
+			if (speech) spoken = true;
+			if (live || speech) {
+				proven = true;
+				missing = false;
+			} else if (proven ? missingMs >= LOST_MS : inputMs >= EARLY_MUTE_MS || elapsedMs >= STARTUP_LIMIT_MS) {
+				missing = true;
+			}
+			alarm?.update({ elapsedMs, inputMs, ready: live, signal: speech, silenceMs: missingMs, liveMs });
+			// To open the speaker can block this thread. Audio that waits meanwhile is not a stall.
+			lastAudio += performance.now() - now;
+			meter?.level(stalled ? 0 : peak);
+			const mic: MicState = missing ? "muted" : !proven ? "connecting"
+				: !spoken && noSignal && liveMs >= QUIET_MS ? "quiet" : "live";
+			const [row] = recordingRows({ mode, mic, seconds, peak, stopping,
+				review: warned, speakerFailed, native: meter?.native });
 			if (row !== lastRow) ui.setWidget(WIDGET, [row]);
 			lastRow = row;
 		};
-		const refresh = ctx.setInterval(draw, meter?.native ? 80 : 160);
+		const refresh = ctx.setInterval(draw, 80);
 		const removeInput = ui.onTerminalInput(raw => {
 			const control = recordingControl(raw);
 			if (control === "space") return;
@@ -129,6 +241,7 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 		});
 		const detach = () => {
 			if (active !== capture) return;
+			silence();
 			active = undefined;
 			if (repeat) ctx.clearTimer(repeat);
 			if (grace) ctx.clearTimer(grace);
@@ -141,12 +254,13 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 		const capture = {
 			end() {
 				if (stopping || active !== capture) return;
-				stopping = true;
+				silence();
 				recording.stop();
 			},
 			keep(silent = false) {
 				quiet = silent;
 				keep = true;
+				silence();
 				if (grace && !quiet) ui.notify("Voice note saved, not sent. /voice recover brings it back.", "info");
 				recording.cancel(); // ends capture, archives any audio, never submits
 				detach();
@@ -154,6 +268,8 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 			key() {
 				auto = false;
 				if (stopping) return;
+				// The stop is certain now. Only the repeat gap delays it, and that must not make a sound.
+				alarm?.close();
 				if (repeat) ctx.clearTimer(repeat);
 				repeat = ctx.setTimeout(capture.end, REPEAT_GAP_MS);
 			},
@@ -165,9 +281,12 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 			detach();
 			if (ctx.sessionManager.getSessionId() !== session || inAgentView) return;
 			const unchanged = ui.getEditorText() === draft && model === ctx.model?.id && provider === ctx.model?.provider;
+			if (warned && !clip.warning) clip.warning = "Mic alarm during recording. Check the note before sending.";
 			attach(ctx, clip, auto && unchanged);
 		};
 		void recording.result.then(clip => {
+			if (!stopping) auto = false; // five-minute limit or device failure, not a release
+			silence();
 			if (keep) {
 				if (clip && !quiet && ctx.sessionManager.getSessionId() === session) {
 					ui.notify("Voice note saved, not sent. /voice recover brings it back.", "info");
@@ -176,7 +295,6 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 			}
 			if (active !== capture) return;
 			if (!clip) return detach();
-			if (!stopping) auto = false; // five-minute limit or device failure, not a release
 			if (!auto || clip.warning) return finish(clip);
 			grace = ctx.setTimeout(() => {
 				try {
@@ -199,17 +317,22 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 	}
 	async function bind(_event: unknown, ctx: ExtensionContext) {
 		if (!connect || ctx.mode !== "tui" || !ctx.hasUI || !ctx.ui.composer || ctx.agent.kind === "sub") return;
+		const generation = ++binding;
 		reset();
 		host?.detach();
 		host = undefined;
 		inAgentView = false;
 		try {
-			host = await connect(ctx, {
+			const attached = await connect(ctx, {
 				begin: (mode, meter) => begin(ctx, mode, meter),
 				end: () => active?.end(),
 				cancel: quiet => active?.keep(quiet),
 			});
+			if (generation !== binding) return attached.detach();
+			host = attached;
+			refreshWords();
 		} catch (error) {
+			if (generation !== binding) return;
 			ctx.ui.notify(`Native voice: use F4 or F8. Space and the mic still dictate (${error}).`, "warning");
 		}
 	}
@@ -220,15 +343,42 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 		if (host && host.dictationEnabled?.() !== false) await host.toggle();
 		else begin(ctx, "toggle");
 	}
-	pi.on("session_start", bind);
-	pi.on("session_switch", bind);
+	const started = (event: unknown, ctx: ExtensionContext) => {
+		history.start(ctx);
+		archive.start(ctx);
+		return bind(event, ctx);
+	};
+	pi.on("session_start", started);
+	pi.on("session_switch", started);
+	// Reconcile saved words with the new branch before OMP replays its prompts.
+	function moved(_event: unknown, ctx: ExtensionContext) {
+		history.moved(ctx);
+		archive.changed();
+		refreshWords();
+	}
+	pi.on("session_branch", moved);
+	pi.on("session_tree", moved);
+	pi.on("message_end", (event, ctx) => history.sent(event, ctx));
+	pi.on("turn_end", (_event, ctx) => history.settled(ctx));
+	pi.on("agent_end", (_event, ctx) => history.settled(ctx));
 	pi.on("agent_view_changed", event => {
 		inAgentView = event.agentId !== undefined;
 		active?.keep();
+		refreshWords();
 	});
+	// OMP shows a handler's error in the chat, with whatever it quotes: a path, a query or a transcript.
+	async function guarded(ctx: ExtensionContext, run: () => unknown) {
+		try {
+			await run();
+		} catch {
+			try {
+				ctx.ui.notify("Native Voice hit an error. Its details stay out of the chat.", "error");
+			} catch {}
+		}
+	}
 	for (const key of ["f4", "f8"] as const) pi.registerShortcut(key, {
-		description: "Record or attach a voice note without transcription",
-		handler: toggle,
+		description: "Record a voice note; press again to attach it as audio",
+		handler: ctx => guarded(ctx, () => toggle(ctx)),
 	});
 	pi.registerCommand("voice", {
 		description: "Record a voice note (F4/F8) · /voice help for controls and recovery",
@@ -236,7 +386,7 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 			const matches = COMMANDS.filter(item => item.value.startsWith(prefix));
 			return matches.length ? matches.map(item => ({ ...item, label: item.value })) : null;
 		},
-		handler: async (args, ctx) => {
+		handler: (args, ctx) => guarded(ctx, async () => {
 			const command = args.trim();
 			if (command === "help") {
 				const ready = ctx.model?.input.includes("audio");
@@ -249,6 +399,13 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 					"F4 or F8: record, tap again to attach. Enter sends.",
 					"Esc saves locally without attaching. /voice recover restores the latest note.",
 					"/voice list shows this chat's recordings. WAVs stay on disk until you delete them.",
+					host?.inline ? "Saved transcripts appear under the audio in your messages. OMP_NATIVE_VOICE_INLINE=0 hides them."
+						: "Inline voice text is off or unavailable in this view.",
+					"/voice transcripts [words] reads this branch's local machine transcripts. /voice retry fills gaps.",
+					`/voice search [--all] words finds spoken words in this project's saved chats, or in all projects. ${agentSearch
+						? "The agent can search them too." : "Start OMP with OMP_NATIVE_VOICE_SEARCH=1 to let the agent search too."}`,
+					`/voice index refreshes Archive. /voice index clear removes voice matches. ${archive.status()}`,
+					history.status(ctx),
 				].join("\n"), ready ? "info" : "warning");
 				return;
 			}
@@ -262,6 +419,16 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 				return;
 			}
 			if (active) return ctx.ui.notify("Finish the current recording first.", "warning");
+			if (command === "index" || command === "index clear") {
+				if (history.mainView(ctx)) ctx.ui.notify(await archive.command(ctx, command === "index clear"), "info");
+				return;
+			}
+			// A retry starts the transcription worker, never while the microphone records.
+			if (command === "retry") return history.retry(ctx);
+			const transcripts = /^transcripts(?:\s+([\s\S]+))?$/.exec(command);
+			if (transcripts) return history.transcripts(ctx, transcripts[1] ?? "");
+			const find = /^search(?=\s|$)(?:\s+(--all)(?=\s|$))?\s*([\s\S]*)$/.exec(command);
+			if (find) return finder.open(ctx, find[2], !!find[1]);
 			const recover = /^recover(?:\s+([1-9]\d*))?$/.exec(command);
 			if (!recover && command !== "list") return ctx.ui.notify("Unknown voice command. Try /voice help.", "info");
 			const session = ctx.sessionManager.getSessionId();
@@ -277,11 +444,17 @@ export function registerVoice(pi: ExtensionAPI, record: (session: string) => Rec
 				if (selected && rows.includes(selected) && session === ctx.sessionManager.getSessionId()
 					&& !active && permitted(ctx)) attach(ctx, clips[rows.indexOf(selected)]);
 			}
-		},
+		}),
 	});
-	pi.on("session_before_switch", reset);
+	const leave = () => {
+		reset();
+		binding++;
+		history.forget();
+		finder.forget();
+	};
+	pi.on("session_before_switch", leave);
 	pi.on("session_before_branch", reset);
 	pi.on("session_before_tree", reset);
-	pi.on("session_clear", reset);
-	pi.on("session_shutdown", () => { reset(); host?.detach(); host = undefined; });
+	pi.on("session_clear", () => { leave(); archive.changed(); });
+	pi.on("session_shutdown", () => { leave(); archive.stop(); host?.detach(); host = undefined; });
 }

@@ -4,11 +4,38 @@ import {
 	renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Clip } from "./recorder.ts";
 
 /** Time saved in UTC, then the start of the content's SHA-256. Sorts by time and pastes without quotes. */
 const CLIP_NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{16}\.wav$/;
+// The id becomes a directory name, so it must not contain a path.
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The private data directory. Not created here. It has `recordings/<session id>/<clip>` and `transcripts/`.
+ * If long pauses were cut from a clip, `originals/<session id>/<clip>` is the full recording under the same name,
+ * so the hash in that name is the clip's.
+ */
+export function archivePath(): string {
+	const configured = process.env.XDG_DATA_HOME;
+	// The XDG specification says to ignore a relative path.
+	const data = configured && isAbsolute(configured) ? configured : join(homedir(), ".local", "share");
+	return join(data, "omp-native-voice");
+}
+
+/**
+ * The 16 hex digits in the name of a clip at its exact place in any session's archive, from the path alone.
+ * A forked chat can send a clip from its parent's session. Callers still have to check the full hash.
+ */
+export function archivedClipId(path: string): string | undefined {
+	const session = basename(dirname(path));
+	const name = basename(path);
+	if (!SESSION_ID.test(session) || !CLIP_NAME.test(name)) return;
+	// Rejects relative paths, `..`, doubled separators and other spellings of the same file.
+	if (path !== join(archivePath(), "recordings", session, name)) return;
+	return name.slice(-20, -4);
+}
 
 /** The session's archived clips, newest first. Leaves out files that are not readable WAVs. */
 export function listClips(sessionId: string): Clip[] {
@@ -41,44 +68,49 @@ export function importClip(sessionId: string, source: string): Clip {
 	return { path: known ? join(directory, known) : storeWav(sessionId, wav, stat.mtime), duration };
 }
 
-/** Writes a private file that appears in the archive only when it is complete and on disk. */
-export function storeWav(sessionId: string, wav: Buffer, savedAt: Date): string {
-	const directory = openSession(sessionId);
-	const path = join(directory, `${savedAt.toISOString().replace(/[:.]/g, "-")}-${contentId(wav)}.wav`);
-	const partial = join(directory, `.${randomUUID()}.partial`);
+/**
+ * Writes a private file that appears in the archive only when it is complete and on disk.
+ * `original` is the full recording behind a shortened `wav`. It goes to `originals/`, which is never listed,
+ * under the clip's name. Both files are on disk before either appears, the original first.
+ */
+export function storeWav(sessionId: string, wav: Buffer, savedAt: Date, original?: Buffer): string {
+	const name = `${savedAt.toISOString().replace(/[:.]/g, "-")}-${contentId(wav)}.wav`;
+	const files = [{ directory: openSession(sessionId), content: wav }];
+	if (original) files.unshift({ directory: openSession(sessionId, "originals"), content: original });
+	const partials: string[] = [];
 	try {
-		const file = openSync(partial, "wx", 0o600);
-		try {
-			writeFileSync(file, wav);
-			fsyncSync(file);
-		} finally {
-			closeSync(file);
+		for (const { directory, content } of files) {
+			const partial = join(directory, `.${randomUUID()}.partial`);
+			partials.push(partial);
+			const file = openSync(partial, "wx", 0o600);
+			try {
+				writeFileSync(file, content);
+				fsyncSync(file);
+			} finally {
+				closeSync(file);
+			}
 		}
-		renameSync(partial, path);
+		for (const partial of partials) renameSync(partial, join(dirname(partial), name));
 	} catch (error) {
-		rmSync(partial, { force: true });
+		for (const partial of partials) rmSync(partial, { force: true });
 		throw error;
 	}
-	return path;
+	return join(sessionPath(sessionId), name);
 }
 
 /** Creates the session's directory and returns its path. */
-export function openSession(sessionId: string): string {
-	const session = sessionPath(sessionId);
+export function openSession(sessionId: string, folder?: "originals"): string {
+	const session = sessionPath(sessionId, folder);
 	mkdirSync(session, { recursive: true, mode: 0o700 });
 	// mkdir does not change the mode of a directory that already exists.
-	const recordings = dirname(session);
-	for (const directory of [dirname(recordings), recordings, session]) chmodSync(directory, 0o700);
+	const parent = dirname(session);
+	for (const directory of [dirname(parent), parent, session]) chmodSync(directory, 0o700);
 	return session;
 }
 
-function sessionPath(sessionId: string): string {
-	// The id becomes a directory name, so it must not contain a path.
-	if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new Error(`Invalid session id: ${JSON.stringify(sessionId)}`);
-	const configured = process.env.XDG_DATA_HOME;
-	// The XDG specification says to ignore a relative path.
-	const data = configured && isAbsolute(configured) ? configured : join(homedir(), ".local", "share");
-	return join(data, "omp-native-voice", "recordings", sessionId);
+function sessionPath(sessionId: string, folder: "recordings" | "originals" = "recordings"): string {
+	if (!SESSION_ID.test(sessionId)) throw new Error(`Invalid session id: ${JSON.stringify(sessionId)}`);
+	return join(archivePath(), folder, sessionId);
 }
 
 function contentId(wav: Buffer): string {

@@ -34,7 +34,7 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | Plugin | What it does | Version |
 | --- | --- | --- |
 | [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.0` |
-| [**native-voice**](plugins/native-voice/README.md) | Send the recording itself to an audio-capable model. Hold Space to send or tap F4 to review first. | `0.2.1` |
+| [**native-voice**](plugins/native-voice/README.md) | Send a WAV to an audio-capable model. With optional local transcription, read your words under the audio and search across chats. | `0.4.0` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.0` |
 | [**switchboard**](plugins/switchboard/README.md) | Hold an encrypted meeting beside your private OMP session. Each operator decides when their own agent speaks. Experimental; requires a self-hosted relay. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.0` |
@@ -53,7 +53,9 @@ This is a native OMP port of [Luke Melnik's pi-model-prompt](https://github.com/
 
 ### Why native-voice?
 
-Say “that went well” twice, once sincerely and once sarcastically. A transcript can look identical. Native Voice sends the WAV to the model in your current chat, so it gets the timing and delivery too. Start with **F4** to review before sending. [Controls, recovery and local storage](plugins/native-voice/README.md#controls).
+Say “that went well” twice, once sincerely and once sarcastically. A transcript can look identical. Native Voice sends the WAV to the model in your current chat, so it gets the delivery too. Tap **F4**, wait for the [ready sound](plugins/native-voice/README.md#ready-sound-and-mute-alarms), speak and tap again to review.
+
+Want to find that conversation later? [Set up local transcription](plugins/native-voice/README.md#local-transcripts) on an OpenVINO GPU. The words appear under each sent clip without a second message. Use `/voice search --all` followed by a phrase, or opt into [experimental Archive indexing](plugins/native-voice/README.md#find-spoken-words-with-archivesearch). Transcription and indexing are separate choices, both off by default.
 
 ### Why strip-autonomy-push?
 

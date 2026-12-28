@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionContext, InteractiveMode } from "@oh-my-pi/pi-coding-agent";
 import type { STTController, SttCallbacks, SttTarget } from "@oh-my-pi/pi-coding-agent/stt/stt-controller";
+import { installInlineView, type InlineView } from "./inline-view.ts";
 import type { Clip } from "./recorder.ts";
 
 export type Mode = "hold" | "toggle";
@@ -16,6 +17,7 @@ export interface VoiceControls {
 	cancel(quiet?: boolean): void;
 }
 export interface VoiceHost {
+	readonly inline?: InlineView;
 	dictationEnabled?(): boolean;
 	toggle(): Promise<void>;
 	canSend(): boolean;
@@ -132,7 +134,10 @@ export function bindHost(ctx: ExtensionContext, controls: VoiceControls, modePro
 	};
 	proto.start = onStart;
 	proto.toggle = onToggle;
+	// The words belong to this interactive view only. Losing the renderer must not break capture.
+	const inline = installInlineView(mode, ctx);
 	return {
+		inline,
 		dictationEnabled: () => mode.dictationSpaceHold(editor).enabled(),
 		toggle: () => mode.handleSTTToggle(),
 		canSend: () => mode.shell.focused() === editor.field && !mode.shell.overlays.open()
@@ -161,6 +166,7 @@ export function bindHost(ctx: ExtensionContext, controls: VoiceControls, modePro
 			if (send) editor.submit();
 		},
 		detach() {
+			inline?.detach();
 			if (owner) controls.cancel();
 			if (proto.start === onStart) proto.start = start;
 			if (proto.toggle === onToggle) proto.toggle = toggle;
