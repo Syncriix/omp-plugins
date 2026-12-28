@@ -355,6 +355,7 @@ omp plugin upgrade native-voice@syncriix   # installs the catalog’s version
 ```
 
 **Then restart OMP.** Until you do, the old code and settings stay active. See the [release history](https://github.com/Syncriix/omp-plugins/blob/main/CHANGELOG.md) for changes between versions.
+If you previously disabled Native Voice with `extension-module:src`, add `extension-module:native-voice` to `disabledExtensions` before upgrading to keep it off.
 
 | To turn off | Do this, then restart OMP |
 | --- | --- |
@@ -373,7 +374,7 @@ From a checkout of `Syncriix/omp-plugins`, run the offline tests with Node.js 24
 
 ```sh
 node --test plugins/native-voice/test/*.test.ts
-omp --profile voice-dev --extension "$PWD/plugins/native-voice/src/index.ts"
+omp --profile voice-dev --extension "$PWD/plugins/native-voice/src/native-voice.ts"
 ```
 
 To try the agent’s tool as well, put `OMP_NATIVE_VOICE_SEARCH=1` before `omp`. Restart OMP after each code change. The `voice-dev` profile has its own chats, so even `--all` finds only notes sent there. To search your usual chats, disable the installed plugin and leave out `--profile voice-dev`. Never load both copies together.

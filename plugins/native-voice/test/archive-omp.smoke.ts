@@ -229,7 +229,7 @@ async function smoke(sdk: string, restarted: boolean) {
 			clearTimer: (timer: NodeJS.Timeout) => clearTimeout(timer),
 		};
 		const { extensions: [extension], errors, runtime } =
-			await loadExtensions([fileURLToPath(new URL("../src/index.ts", import.meta.url))], project);
+			await loadExtensions([fileURLToPath(new URL("../src/native-voice.ts", import.meta.url))], project);
 		assert.deepEqual(errors, []);
 		for (const action of ["sendMessage", "sendUserMessage", "appendEntry"]) runtime[action] = () => { injected.push(action); };
 		return {

@@ -20,6 +20,7 @@ omp plugin install youtube@syncriix
 ```
 
 **Restart OMP** to load the extension module.
+To disable the download tool independently in `/extensions`, use `extension-module:youtube` rather than the old shared `extension-module:src`. The `yt` skill is separate.
 
 ## Usage
 

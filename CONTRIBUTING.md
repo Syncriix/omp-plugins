@@ -30,7 +30,7 @@ node --test plugins/*/test/*.test.ts
 To load your working copy for a manual check, use the absolute path to its entrypoint:
 
 ```sh
-omp --extension /absolute/path/to/omp-plugins/plugins/model-prompt/src/index.ts
+omp --extension /absolute/path/to/omp-plugins/plugins/model-prompt/src/model-prompt.ts
 ```
 
 Use a separate test profile, such as `omp --profile plugin-dev --extension <absolute-path>`,
@@ -67,6 +67,12 @@ The automated suite covers exact text edits, not the entire interactive OMP inte
 
 Each installable plugin belongs in `plugins/<name>/`, with its own `package.json`, extension
 entrypoint, README, and license. Register it in `.omp-plugin/marketplace.json` using a relative source path.
+Name the entrypoint `src/<name>.ts` and list it in `omp.extensions`. OMP uses the file stem
+as the extension ID, but uses the parent folder for `index.ts`. Putting every entrypoint at
+`src/index.ts` makes `/extensions` toggle all of them together.
+CI checks the catalog against stock OMP by disabling each extension and verifying that
+the others still load. With `OMP_SDK_SRC` set to the absolute path of an installed
+`@oh-my-pi/pi-coding-agent/src`, run `bun --no-install test/marketplace.smoke.ts` locally.
 
 For a release, keep the plugin's package version, catalog version, and documentation consistent.
 Plugins are versioned independently. A new catalog entry alone does not update installed code.

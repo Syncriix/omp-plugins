@@ -154,7 +154,7 @@ async function smoke(root: string, sdk: string) {
 		},
 	};
 	const load = async () => {
-		const { extensions, errors } = await loadExtensions([fileURLToPath(new URL("../src/index.ts", import.meta.url))], project);
+		const { extensions, errors } = await loadExtensions([fileURLToPath(new URL("../src/native-voice.ts", import.meta.url))], project);
 		assert.deepEqual(errors, []);
 		return extensions[0];
 	};

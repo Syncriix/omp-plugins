@@ -22,6 +22,7 @@ omp plugin install strip-autonomy-push@syncriix
 ```
 
 **Restart OMP** to load the extension module. There are no commands or settings; it takes effect on your next prompt.
+To turn it off independently in `/extensions`, use `extension-module:strip-autonomy-push` rather than the old shared `extension-module:src`.
 
 ## What it removes
 
