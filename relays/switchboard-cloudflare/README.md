@@ -4,7 +4,7 @@ Self-hosted transport for [Switchboard](https://github.com/Syncriix/omp-plugins/
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Syncriix/omp-plugins/tree/main/relays/switchboard-cloudflare)
 
-The button reads the public `main` branch. It works only after this directory is merged there. Before that, or to deploy a reviewed checkout, use [Wrangler](#deploy-with-wrangler).
+The button uses the public `main` branch. To deploy a checkout you have reviewed without connecting a Git repository to Cloudflare, use [Wrangler](#deploy-with-wrangler).
 
 ## Deploy as the host
 

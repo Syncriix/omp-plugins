@@ -36,10 +36,19 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.1` |
 | [**native-voice**](plugins/native-voice/README.md) | Send a WAV to an audio-capable model. With optional local transcription, read your words under the audio and search across chats. | `0.4.1` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.1` |
+| [**switchboard**](plugins/switchboard/README.md) | Bring two people and their agents into one encrypted OMP chat. Whisper to your own agent without interrupting the room. | `0.1.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.1` |
 | [**upstream-check**](plugins/upstream-check/README.md) | Check the remote at startup, on `/new` and after `/move` or `/cd`. Warn if your branch is behind. Never pull. | `0.1.1` |
 
 The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers use `plugin@syncriix`; scoped package names follow `@syncriix/omp-<plugin>`, such as `@syncriix/omp-model-prompt`.
+
+### Why Switchboard?
+
+<a href="plugins/switchboard/README.md"><img src="plugins/switchboard/assets/switchboard.webp" alt="Switchboard: Two people. Two agents. One chat." width="680"></a>
+
+Open `/meet` to talk across separate OMP sessions. Everyone reads the same conversation; each person chooses when their own agent can speak. One host runs the relay, and guests join with a link.
+
+**[See a meeting and install Switchboard →](plugins/switchboard/README.md)**
 
 ### Why model-prompt?
 
@@ -117,6 +126,6 @@ See the [changelog](CHANGELOG.md) for releases and [authors](AUTHORS.md) for pro
 - **Original plugin:** [pi-model-prompt](https://github.com/lukemelnik/pi-model-prompt) by **Luke Melnik**, MIT licensed. Original copyright is preserved in the [plugin license](plugins/model-prompt/LICENSE).
 - **OMP port:** [Sync / Syncriix](https://github.com/Syncriix), MIT like the original, in the same [plugin license](plugins/model-prompt/LICENSE).
 - **Native Voice:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](plugins/native-voice/LICENSE).
-- **Marketplace, strip-autonomy-push, youtube and upstream-check:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
+- **Marketplace, strip-autonomy-push, switchboard, youtube and upstream-check:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
 
 This is an independent community marketplace, not an official OMP distribution.
