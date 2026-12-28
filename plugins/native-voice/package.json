@@ -1,6 +1,6 @@
 {
   "name": "@syncriix/omp-native-voice",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Send WAV voice notes in Oh My Pi. Optionally transcribe them on your GPU, read them inline and search your chats by spoken words.",
   "type": "module",
   "license": "BEERWARE-MIT",
@@ -15,7 +15,7 @@
   "keywords": ["omp-plugin", "omp-extension", "native-audio", "voice-notes", "push-to-talk", "wav", "transcription", "openvino", "voice-search"],
   "files": ["src/*.ts", "src/*.py", "assets", "LICENSE", "README.md"],
   "omp": {
-    "extensions": ["./src/index.ts"]
+    "extensions": ["./src/native-voice.ts"]
   },
   "scripts": {
     "test": "node --test test/*.test.ts"

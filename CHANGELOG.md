@@ -3,6 +3,21 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Independent extension controls
+
+**Model Prompt 0.3.1 · Native Voice 0.4.1 · Strip Autonomy Push 0.1.1 · YouTube 0.1.1** — 2026-12-28
+
+`/extensions` and `disabledExtensions` now control each extension separately. Previously, OMP derived the same ID from four files named `src/index.ts`. Thanks to [Roberto Reho](https://github.com/Syncriix/omp-plugins/pull/1) for the fix.
+
+| To keep this extension off | Add to `disabledExtensions` before upgrading |
+| --- | --- |
+| Model Prompt | `extension-module:model-prompt` |
+| Native Voice | `extension-module:native-voice` |
+| Strip Autonomy Push | `extension-module:strip-autonomy-push` |
+| YouTube | `extension-module:youtube` |
+
+If you disabled all four with `extension-module:src`, add all four IDs. Remove the old ID only when nothing else needs it. If you pass an entry file directly to `--extension`, change `src/index.ts` to `src/<plugin-name>.ts`. Marketplace install names are unchanged.
+
 ## Native Voice 0.4.0 — 2026-12-28
 
 ### Added
@@ -173,9 +188,12 @@ Initial public release of `model-prompt@syncriix`, an OMP adaptation of
 
 ## Updating
 
+Refresh the catalog, then run the upgrade lines for the plugins you have installed.
+
 ```sh
 omp plugin marketplace update syncriix
 omp plugin upgrade model-prompt@syncriix
+omp plugin upgrade native-voice@syncriix
 omp plugin upgrade strip-autonomy-push@syncriix
 omp plugin upgrade youtube@syncriix
 omp plugin upgrade upstream-check@syncriix

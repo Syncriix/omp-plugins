@@ -122,6 +122,7 @@ omp plugin upgrade model-prompt@syncriix
 ```
 
 Restart OMP to load upgraded extension code. Prompt-file edits themselves need only a new user prompt. The plugin contains no automatic software updater.
+To disable just this extension in `/extensions`, use `extension-module:model-prompt` rather than the old shared `extension-module:src`.
 
 To uninstall:
 

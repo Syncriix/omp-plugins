@@ -15,6 +15,7 @@
  * Upstream commit: 074b766f03f12c4851829bee095bc6640954cbed
  */
 
+import type { Dirent } from "node:fs";
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Api, Model } from "@oh-my-pi/pi-ai";
@@ -99,7 +100,7 @@ async function loadModelPromptInfo(model: Pick<Model<Api>, "provider" | "id"> | 
 async function listModelPrompts(current: Model<Api> | undefined): Promise<ModelPromptInfo[]> {
 	const root = join(getAgentDir(), "model-prompts");
 	const prompts = new Map<string, ModelPromptInfo>();
-	let providers;
+	let providers: Dirent[];
 	try {
 		providers = await readdir(root, { withFileTypes: true });
 	} catch (error) {

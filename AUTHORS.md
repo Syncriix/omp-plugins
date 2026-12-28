@@ -6,6 +6,8 @@
 
 Marketplace documentation and original repository work are covered by the [root BEERWARE-MIT license](LICENSE). Model Prompt keeps its upstream MIT license; see below.
 
+**[Roberto Reho](https://github.com/roberto264)** identified the shared extension ID and contributed the [independent extension controls](https://github.com/Syncriix/omp-plugins/pull/1) for Model Prompt, Strip Autonomy Push and YouTube. The same fix now covers Native Voice.
+
 ## Native Voice
 
 **[Sync / Syncriix](https://github.com/Syncriix)** wrote [Native Voice](plugins/native-voice/README.md) for OMP. It uses OMP's own microphone capture and composer. The [plugin license](plugins/native-voice/LICENSE) is BEERWARE-MIT.
