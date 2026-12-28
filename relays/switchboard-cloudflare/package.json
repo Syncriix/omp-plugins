@@ -1,0 +1,12 @@
+{
+	"name": "switchboard-relay",
+	"private": true,
+	"type": "module",
+	"cloudflare": {
+		"bindings": {
+			"HOST_TOKEN": {
+				"description": "Generate 64 lowercase hex digits locally with `openssl rand -hex 32`. Keep this secret for the host only, never guests."
+			}
+		}
+	}
+}
