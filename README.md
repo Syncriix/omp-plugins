@@ -27,26 +27,34 @@ Then, inside OMP:
 /model-prompt
 ```
 
-Search saved model prompts, preview a selection, and press **Enter** to edit it. The active model is included even without a saved prompt, and browsing does not switch models. Saved instructions are added to OMP's system prompt—not substituted for it—on your next prompt to that model.
+Pick a saved model prompt and edit it. The active model is listed first even without a saved prompt, and picking does not switch models. Saved instructions are added to OMP's system prompt—not substituted for it—on your next prompt to that model.
 
 ## Plugin catalog
 
 | Plugin | What it does | Version |
 | --- | --- | --- |
-| [**model-prompt**](plugins/model-prompt/README.md) | Browse and edit persistent Markdown instructions for each provider/model pair. | `0.2.1` |
-| [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.1` |
-| [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.1` |
+| [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.0` |
+| [**native-voice**](plugins/native-voice/README.md) | Send a WAV to an audio-capable model. With optional local transcription, read your words under the audio and search across chats. | `0.4.0` |
+| [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.0` |
+| [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.0` |
+| [**upstream-check**](plugins/upstream-check/README.md) | Warn when your Git branch is behind, even if `git status` says “up to date.” Never pulls. | `0.1.0` |
 
 The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers use `plugin@syncriix`; scoped package names follow `@syncriix/omp-<plugin>`, such as `@syncriix/omp-model-prompt`.
 
 ### Why model-prompt?
 
 - **Instructions that follow the model.** Tune one provider/model pair without changing the others.
-- **Browse before you edit.** Search saved prompts and read a live preview without switching models.
+- **Pick before you edit.** See every saved prompt with its first line, and edit any of them without switching models.
 - **Ordinary Markdown.** Edit in OMP or your own editor; back up and sync the files with tools you already use.
 - **Additive, not a replacement.** Keep OMP's existing system-prompt blocks intact.
 
 This is a native OMP port of [Luke Melnik's pi-model-prompt](https://github.com/lukemelnik/pi-model-prompt). See the [plugin guide](plugins/model-prompt/README.md) for commands, storage, privacy, and port details.
+
+### Why native-voice?
+
+Say “that went well” twice, once sincerely and once sarcastically. A transcript can look identical. Native Voice sends the WAV to the model in your current chat, so it gets the delivery too. Tap **F4**, wait for the [ready sound](plugins/native-voice/README.md#ready-sound-and-mute-alarms), speak and tap again to review.
+
+Want to find that conversation later? [Set up local transcription](plugins/native-voice/README.md#local-transcripts) on an OpenVINO GPU. The words appear under each sent clip without a second message. Use `/voice search --all` followed by a phrase, or opt into [experimental Archive indexing](plugins/native-voice/README.md#find-spoken-words-with-archivesearch). Transcription and indexing are separate choices, both off by default.
 
 ### Why strip-autonomy-push?
 
@@ -55,6 +63,10 @@ OMP tells every agent that finishing the task is the only reason to stop, to act
 ### Why youtube?
 
 Raw YouTube auto-captions repeat every line two or three times inside word-timing tags, which wastes context and buries the text. This plugin fetches the subtitles in the language the video is spoken in and writes a transcript in timestamped paragraphs, so the agent can summarize, quote, and cite moments. It fetches only the transcript unless you want the video file. See the [plugin guide](plugins/youtube/README.md) for parameters and limits.
+
+### Why upstream-check?
+
+A teammate changes `AGENTS.md`. You open OMP before fetching, and the agent starts with yesterday's rules. `git status` can still say “up to date” because it only knows about your last fetch. At launch and on `/new`, `upstream-check` asks the remote and shows how far behind you are. It leaves your checkout alone. [See the warning and how to update safely](plugins/upstream-check/README.md#example).
 
 ## Manage your installation
 
@@ -93,6 +105,7 @@ See the [changelog](CHANGELOG.md) for releases and [authors](AUTHORS.md) for pro
 
 - **Original plugin:** [pi-model-prompt](https://github.com/lukemelnik/pi-model-prompt) by **Luke Melnik**, MIT licensed. Original copyright is preserved in the [plugin license](plugins/model-prompt/LICENSE).
 - **OMP port:** [Sync / Syncriix](https://github.com/Syncriix), MIT like the original, in the same [plugin license](plugins/model-prompt/LICENSE).
-- **Marketplace, strip-autonomy-push and youtube:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
+- **Native Voice:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](plugins/native-voice/LICENSE).
+- **Marketplace, strip-autonomy-push, youtube and upstream-check:** [Sync / Syncriix](https://github.com/Syncriix), [BEERWARE-MIT](LICENSE).
 
 This is an independent community marketplace, not an official OMP distribution.

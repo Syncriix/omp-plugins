@@ -39,20 +39,20 @@ Send your next prompt to use it. No restart is needed when changing prompt text.
 
 ## Commands
 
-Use the browser to manage saved prompts across models. Explicit subcommands operate on the **currently selected provider/model pair**.
+Bare `/model-prompt` picks among saved prompts. Explicit subcommands operate on the **currently selected provider/model pair**.
 
 | Command | Action |
 | --- | --- |
-| `/model-prompt` | Browse saved prompts plus the active model, with search and a preview. |
+| `/model-prompt` | Pick a saved prompt, or the active model's, and edit it. |
 | `/model-prompt edit` | Create or edit the pair's Markdown addendum. |
-| `/model-prompt show` | View the saved addendum. |
+| `/model-prompt show` | Show the saved addendum and its path in the transcript. |
 | `/model-prompt clear` | Confirm and remove the pair's saved addendum. |
 
-In the browser, type to search provider, model, or prompt content. Search is case-insensitive; all space-separated terms must match. **Up/Down** selects a row and updates its preview; **Page Up/Page Down** scrolls the preview. **Enter** opens the selected prompt's editor; **Escape** closes the browser.
+The picker lists each model with the first line of its prompt; the active model comes first, marked `[current]`, even without saved instructions. Once the list is longer than the screen, type to search model names and first lines. **Enter** opens the selected prompt's editor; **Escape** cancels.
 
-Editing another model's prompt does **not** change OMP's active model. The active model is marked `[current]` and listed even without saved instructions. Wide terminals show the list and preview side by side; narrow terminals stack them.
+Editing another model's prompt does **not** change OMP's active model.
 
-The editor and confirmation require an interactive UI. The browser and custom `show` viewer require OMP's terminal UI; they are unavailable in headless mode or the native RPC custom-UI surface. Use the `model_prompt_show` agent tool for the active model or read the Markdown files when custom UI is unavailable.
+`show` draws the prompt in the transcript without sending it to the model. The picker, editor and confirmation are OMP's built-in dialogs, so they need an interactive or RPC UI; in headless mode, use the `model_prompt_show` and `model_prompt_edit` agent tools or edit the Markdown files.
 
 ### Agent tools
 
@@ -137,6 +137,6 @@ Based on [`@lukemelnik/pi-model-prompt` 0.1.0](https://www.npmjs.com/package/@lu
 
 The port retains the per-provider/model Markdown workflow, commands, and agent tools. OMP-specific changes use native extension APIs and storage, preserve its `string[]` system-prompt blocks, and follow the live model at the next user prompt without relying on Pi's `model_select` event. Exact text edits are handled by the plugin rather than passed to OMP's incompatible anchored-patch edit tool.
 
-Runtime imports use OMP's bundled `@mariozechner/pi-coding-agent` and `@mariozechner/pi-tui` compatibility aliases; native `@oh-my-pi` types describe the OMP API. These modules are supplied by the host—no extra runtime npm dependencies are installed.
+The runtime import of `getAgentDir` uses `@oh-my-pi/pi-coding-agent`, which OMP resolves to its bundled copy; no extra npm dependencies are installed. All UI goes through OMP's built-in dialogs (`select`, `editor`, `confirm`) and transcript messages rather than terminal UI components, so the plugin does not depend on OMP's TUI library.
 
 **Original work: Copyright (c) 2026 Luke Melnik.** The original MIT license is preserved in [LICENSE](LICENSE). OMP adaptation and marketplace maintenance by [Sync / Syncriix](https://github.com/Syncriix).

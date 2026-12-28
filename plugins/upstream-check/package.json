@@ -1,0 +1,23 @@
+{
+  "name": "@syncriix/omp-upstream-check",
+  "version": "0.1.0",
+  "description": "Warns when an interactive session starts on a Git branch that is behind its upstream.",
+  "type": "module",
+  "license": "BEERWARE-MIT",
+  "author": "Syncriix",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Syncriix/omp-plugins.git",
+    "directory": "plugins/upstream-check"
+  },
+  "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/upstream-check",
+  "bugs": "https://github.com/Syncriix/omp-plugins/issues",
+  "keywords": ["omp-plugin", "omp-extension", "git", "upstream"],
+  "files": ["src", "LICENSE", "README.md"],
+  "omp": {
+    "extensions": ["./src/upstream-check.ts"]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}

@@ -48,7 +48,7 @@ For Model Prompt changes, check the relevant parts of this workflow:
 4. Verify instructions apply on the next user prompt without replacing OMP's base prompt.
 5. Confirm `/model-prompt clear` removes only the selected pair's prompt after confirmation.
 6. For editing-tool changes, verify successful replacements and that a rejected batch leaves the file unchanged.
-7. Open `/model-prompt`, search and preview saved prompts, then edit another model's prompt and confirm OMP's active model is unchanged.
+7. Open `/model-prompt`, pick another model's prompt and edit it, then confirm OMP's active model is unchanged.
 
 An authenticated model is required if you test actual provider requests; those requests may
 use your subscription quota or incur API charges. Do not commit test profiles or prompt files.
