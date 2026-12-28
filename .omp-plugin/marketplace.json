@@ -45,7 +45,7 @@
     {
       "name": "switchboard",
       "source": "./plugins/switchboard",
-      "description": "Experimental encrypted meeting rooms for people and their existing OMP agents.",
+      "description": "Meet inside OMP with your own agents, an encrypted room and private whispers.",
       "version": "0.1.0",
       "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/switchboard",
       "repository": "https://github.com/Syncriix/omp-plugins",
