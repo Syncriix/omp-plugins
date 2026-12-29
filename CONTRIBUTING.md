@@ -73,6 +73,22 @@ The automated suite covers exact text edits, not the entire interactive OMP inte
 - Keep personal configuration, credentials, sessions, and generated caches out of the repository.
 - Update the affected plugin guide and add user-visible changes to `CHANGELOG.md`.
 
+## Pull requests and CI
+
+Open a PR against `main` to start [CI](.github/workflows/test.yml). Pushing a feature
+branch alone does not start a second run. Keep the PR up to date with `main` and wait
+for the plugin and relay tests and both OMP compatibility checks to pass. Branch
+protection requires those checks even for admins, but no reviewer approval.
+
+**Publish changed plugins** is skipped on PRs. After merging, check the workflow run
+for the push to `main`. For a [release](#release-a-plugin), verify each expected tag
+points to the merge commit and its GitHub release contains the reviewed notes.
+For a change without version bumps, expect `Release plan: no version changes`.
+
+GitHub automatically deletes merged branches in this repository. Local worktrees
+are separate: remove only your own after confirming the merge and checking for
+uncommitted work and ignored files worth keeping.
+
 ## Plugins, versions, and licenses
 
 Each installable plugin belongs in `plugins/<name>/`, with its own `package.json`, extension
