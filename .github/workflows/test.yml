@@ -20,11 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: node scripts/verify.mjs unit
+        env:
+          RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   compatibility:
     name: OMP ${{ matrix.omp }}
@@ -45,3 +48,24 @@ jobs:
         with:
           bun-version: '1.5.0'
       - run: node scripts/verify.mjs '${{ matrix.omp }}'
+
+  publish:
+    name: Publish changed plugins
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, compatibility]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/publish.mjs --publish
+        env:
+          RELEASE_BASE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}

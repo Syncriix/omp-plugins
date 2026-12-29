@@ -10,6 +10,7 @@ if (requested.some(arg => !checks.includes(arg))) throw new Error(`Expected: ${c
 
 for (const check of requested.length ? requested : checks) {
 	if (check === "unit") {
+		execFileSync(process.execPath, ["scripts/publish.mjs", "--check"], { cwd: root, stdio: "inherit" });
 		const files = globSync(["plugins/*/test/*.test.ts", "relays/*/test/*.test.ts", "test/*.test.mjs"], { cwd: root });
 		execFileSync(process.execPath, ["--test", ...files], { cwd: root, stdio: "inherit" });
 	} else {

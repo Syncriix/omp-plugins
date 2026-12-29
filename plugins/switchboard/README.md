@@ -32,7 +32,7 @@ Pip remembered the idea when Mira asked the room for a name. Jonas and Kit got t
 
 ## Install
 
-**Switchboard 0.1.0** · Tested with OMP 19.8.11 on Linux and WSL. Everyone installs the plugin. Only the host needs a Cloudflare account and a relay.
+Tested with OMP 19.8.11 on Linux and WSL. Everyone installs the plugin. Only the host needs a Cloudflare account and a relay.
 
 ```sh
 omp plugin marketplace add Syncriix/omp-plugins

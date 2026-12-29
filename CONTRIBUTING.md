@@ -18,7 +18,7 @@ and describe the problem before proposing an implementation.
 
 ## Work locally
 
-To run the full checks, use Git, Node.js 24+, Python 3 (`python3`) and Bun (CI uses 1.5.0).
+To run the full checks, use Git, Node.js 24.2+, Python 3 (`python3`) and Bun (CI uses 1.5.0).
 Installed plugins run inside OMP; these tools are for development.
 
 ```sh
@@ -83,10 +83,40 @@ as the extension ID, but uses the parent folder for `index.ts`. Putting every en
 CI loads the whole catalog with stock OMP and verifies that disabling each extension
 removes just that extension. Run `bun run verify` before submitting a change.
 
-For a release, keep the plugin's package version, catalog version, and documentation consistent.
-Plugins are versioned independently. A new catalog entry alone does not update installed code.
+For a new plugin, include a matching row in the [catalog](README.md#plugin-catalog), an
+upgrade command under [Updating](CHANGELOG.md#updating) and a dated changelog section
+for its first version. Adding a plugin publishes its first release when the PR merges.
 
 When porting existing work, preserve the original license and copyright notices, link the
 upstream repository, record the source version or commit, and explain our changes. Add the
 upstream author to `AUTHORS.md`. Do not assume the marketplace's root license overrides a plugin's license.
 Contributions must be compatible with the license of the files they modify.
+
+## Release a plugin
+
+On your feature branch, commit the implementation first. From the repository root:
+
+```sh
+bun run release native-voice patch --dry-run
+bun run release native-voice patch
+# Review the four-file diff and edit the new section in CHANGELOG.md.
+bun run verify
+```
+
+Choose `patch`, `minor` or `major`. The command updates just that plugin's package,
+marketplace version and README catalog row. It drafts the changelog from commit subjects
+that touched the plugin's source, skills or assets since the last version change.
+Supply `--notes "Describe the user-visible change"` instead, or edit the draft before
+opening the PR. Replace any `TODO` before merging.
+The command doesn't commit, tag, push or install anything.
+
+Include the version changes and notes in the PR. CI compares the catalog with the PR base.
+Each changed version needs its own `## Native Voice 0.4.2 — YYYY-MM-DD` style heading.
+The Markdown below it, up to the next `##` heading, becomes the GitHub release body.
+Use absolute links for release notes that should work on both pages.
+
+After all checks pass on the push to `main`, GitHub tags the tested commit
+(`native-voice-v0.4.2` in this example) and publishes just the new versions.
+Unchanged plugins aren't backfilled. To retry a failed publish, rerun the failed job
+on the original push. It skips completed releases and refuses to move an existing tag.
+Users still need to [upgrade installed plugins](CHANGELOG.md#updating).

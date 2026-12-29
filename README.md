@@ -119,7 +119,7 @@ disabledExtensions:
 
 Use the [bug report](https://github.com/Syncriix/omp-plugins/issues/new?template=bug_report.yml) or [feature request](https://github.com/Syncriix/omp-plugins/issues/new?template=feature_request.yml) form. Never include credentials or private prompt content.
 
-See the [changelog](CHANGELOG.md) for releases and [authors](AUTHORS.md) for provenance and credits.
+Run `bun run verify` to [check the whole marketplace](CONTRIBUTING.md#work-locally). See [how to release a plugin](CONTRIBUTING.md#release-a-plugin), the [changelog](CHANGELOG.md) and [authors](AUTHORS.md).
 
 ## Credits and license
 
