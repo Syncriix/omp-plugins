@@ -379,7 +379,7 @@ omp --profile voice-dev --extension "$PWD/plugins/native-voice/src/native-voice.
 
 To try the agent’s tool as well, put `OMP_NATIVE_VOICE_SEARCH=1` before `omp`. Restart OMP after each code change. The `voice-dev` profile has its own chats, so even `--all` finds only notes sent there. To search your usual chats, disable the installed plugin and leave out `--profile voice-dev`. Never load both copies together.
 
-CI tests search, inline rendering and the Archive index on the npm releases of OMP 19.8.11 and `latest` on pushes, pull requests, manual runs and every Monday. These checks use synthetic sessions. They don’t pin or update your installation.
+CI tests search, inline rendering and the Archive index against OMP 19.8.11 and `latest` on pull requests, pushes to `main`, manual runs and every Monday. [Run the same checks locally](../../CONTRIBUTING.md#work-locally). They use synthetic sessions and don’t pin or update your installation.
 
 [Report a problem](https://github.com/Syncriix/omp-plugins/issues) with your OMP version, OS, terminal, model/provider and the gesture you used. Leave out recordings, session dumps and private prompts.
 

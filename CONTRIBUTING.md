@@ -18,13 +18,23 @@ and describe the problem before proposing an implementation.
 
 ## Work locally
 
-You need Git and OMP. **Node.js 24 or newer** is needed only for the focused development tests;
-installed plugins run inside OMP and do not require a separate Node.js or Bun installation.
+To run the full checks, use Git, Node.js 24+, Python 3 (`python3`) and Bun (CI uses 1.5.0).
+Installed plugins run inside OMP; these tools are for development.
 
 ```sh
 git clone https://github.com/Syncriix/omp-plugins.git
 cd omp-plugins
-node --test plugins/*/test/*.test.ts
+bun run verify
+```
+
+This runs the plugin and relay tests, then checks strict TypeScript, marketplace loading,
+individual toggles and Native Voice against OMP 19.8.11 and `latest`. Each SDK and the
+compiler are installed in a temporary directory, not in your checkout or OMP profile.
+The SDK checks need registry access. To run just one part:
+
+```sh
+node scripts/verify.mjs unit      # offline; no Bun needed
+bun run verify 19.8.11            # or latest
 ```
 
 To load your working copy for a manual check, use the absolute path to its entrypoint:
@@ -70,9 +80,8 @@ entrypoint, README, and license. Register it in `.omp-plugin/marketplace.json` u
 Name the entrypoint `src/<name>.ts` and list it in `omp.extensions`. OMP uses the file stem
 as the extension ID, but uses the parent folder for `index.ts`. Putting every entrypoint at
 `src/index.ts` makes `/extensions` toggle all of them together.
-CI checks the catalog against stock OMP by disabling each extension and verifying that
-the others still load. With `OMP_SDK_SRC` set to the absolute path of an installed
-`@oh-my-pi/pi-coding-agent/src`, run `bun --no-install test/marketplace.smoke.ts` locally.
+CI loads the whole catalog with stock OMP and verifies that disabling each extension
+removes just that extension. Run `bun run verify` before submitting a change.
 
 For a release, keep the plugin's package version, catalog version, and documentation consistent.
 Plugins are versioned independently. A new catalog entry alone does not update installed code.
