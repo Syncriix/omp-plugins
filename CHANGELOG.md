@@ -206,6 +206,7 @@ omp plugin marketplace update syncriix
 omp plugin upgrade model-prompt@syncriix
 omp plugin upgrade native-voice@syncriix
 omp plugin upgrade strip-autonomy-push@syncriix
+omp plugin upgrade switchboard@syncriix
 omp plugin upgrade youtube@syncriix
 omp plugin upgrade upstream-check@syncriix
 ```

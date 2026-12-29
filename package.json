@@ -2,6 +2,7 @@
   "name": "syncriix-omp-plugins",
   "private": true,
   "scripts": {
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "release": "node scripts/release.mjs"
   }
 }
