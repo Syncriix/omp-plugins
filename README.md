@@ -36,7 +36,7 @@ Pick a saved model prompt and edit it. The active model is listed first even wit
 | [**model-prompt**](plugins/model-prompt/README.md) | Pick and edit persistent Markdown instructions for each provider/model pair. | `0.3.1` |
 | [**native-voice**](plugins/native-voice/README.md) | Send a WAV to an audio-capable model. With optional local transcription, read your words under the audio and search across chats. | `0.4.1` |
 | [**strip-autonomy-push**](plugins/strip-autonomy-push/README.md) | Remove OMP's built-in keep-going/don't-ask lines from the main session, so the agent checks in instead of pushing on. | `0.1.1` |
-| [**switchboard**](plugins/switchboard/README.md) | Bring two people and their agents into one encrypted OMP chat. Whisper to your own agent without interrupting the room. | `0.1.0` |
+| [**switchboard**](plugins/switchboard/README.md) | Bring two people and their agents into one encrypted OMP chat. Whisper to your own agent without interrupting the room. | `0.2.0` |
 | [**youtube**](plugins/youtube/README.md) | Fetch YouTube transcripts in the spoken language as timestamped paragraphs, and videos as mp4 on request; a tiny `yt` skill tells the agent when to use it. | `0.1.1` |
 | [**upstream-check**](plugins/upstream-check/README.md) | Check the remote at startup, on `/new` and after `/move` or `/cd`. Warn if your branch is behind. Never pull. | `0.1.1` |
 

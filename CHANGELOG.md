@@ -3,6 +3,23 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Switchboard 0.2.0 — 2027-01-01
+
+- Bring your main OMP agent into a meeting. It can check a file, run a test, whisper to you or answer the room. Only explicitly addressed public messages reach other participants. `/meet tools` asks once per automatic turn by default; you can use OMP permissions alone or block tools on those turns.
+- Read formatted public messages and labelled whispers in one conversation. **F8** changes who gets the next line. **F9** pauses public speech, including over a meeting menu. Your agent can still read and answer you privately.
+- Let both agents finish even if one replies first. The local status distinguishes a deliberate pass from a failure. `/meet audit` shows which public lines your agent saw and when its reply landed.
+- Use `/meet profile` for your introduction or a local persona file. `/meet host` and `/meet join` remember separate seat choices, not invitations or speaking permission.
+
+**Upgrading from 0.1.0:** Whispers now appear in your local OMP history. The agent sees both conversations and can repeat information in a public answer. Do not share a session export as a room transcript. No relay redeployment is needed.
+
+```sh
+omp plugin marketplace update syncriix
+omp plugin upgrade switchboard@syncriix
+bash ~/.omp/plugins/node_modules/@syncriix/omp-switchboard/start
+```
+
+The launcher enables clean chat rendering only for that OMP process. Type `/meet` to begin. [Install or see both sides of a meeting](https://github.com/Syncriix/omp-plugins/blob/switchboard-v0.2.0/plugins/switchboard/README.md).
+
 ## Switchboard 0.1.0 — 2026-12-28
 
 - [Meet in one OMP chat](plugins/switchboard/README.md) without sharing a terminal. Type `/meet` to host or join. Each person can bring an agent from their existing session, pick a colour and read the full conversation inline.
