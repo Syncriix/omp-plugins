@@ -1,29 +1,42 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, InputEvent } from "@oh-my-pi/pi-coding-agent";
+import type { Participation } from "./collaboration.ts";
 import type { Discussion } from "./discussion.ts";
 import { createInline, type Inline } from "./inline.ts";
 import { InputError, type Meeting } from "./meeting.ts";
 import { chooseSeat, colors, validateSeat } from "./seat.ts";
 import type { Color, Names, Seat } from "./types.ts";
 
-const HOW = `Everyone
-Enter sends text to the room. Messages appear in full in your OMP chat and stay in saved sessions. Use /meet to go back to normal OMP input.
+const HOW = `One chat
+All messages appear in your OMP chat, in order and in full. A name alone means that everyone got the message. A name with an arrow, “private” and a bar at the side means that only you and your agent have it.
 
-F8 · Whisper
-Only your own agent gets the aside. Your agent remembers both sides when it next speaks, so use your judgment about what to share. F8 takes you back.
+Enter
+The line above the composer shows who gets your next message. Use /meet to go back to normal OMP input.
+
+F8
+Changes who gets your next message: everyone, or only your agent. The composer must be empty. The chat stays as it is.
+
+F9
+Pauses your agent’s public replies. Your agent can still read the room and answer you privately.
 
 Your agent
-It uses your current session and provider. Replies are tool-free. There’s no automatic spending cap. Even a silent pass uses tokens. F9 pauses public replies.`;
+It can use your local tools and start a private message. /meet tools controls the extra confirmation on room turns. Your agent’s state above the composer is visible only to you. /meet audit shows which public lines it saw and when its replies landed. There is no automatic spending cap.
+
+What OMP saves
+OMP saves this chat in your local session, with your private messages. Only messages to everyone go to the room.
+
+Use /meet profile for your own default introduction and persona. Older hosts without extension tools use text-only side replies.`;
 
 export async function howItWorks(ctx: ExtensionContext) {
 	await ctx.ui.editor("How it works", HOW);
 }
 
 /** Registration is a local proposal, never an implicit grant to speak. */
-export async function setupSeats(ctx: ExtensionCommandContext, previous: Names | undefined, signal: AbortSignal, host: boolean) {
+export async function setupSeats(ctx: ExtensionCommandContext, previous: Names | undefined, signal: AbortSignal, host: boolean, introduction?: string, style: Participation = "natural") {
 	const ui = ctx.ui;
 	let human: Seat | undefined = previous && { name: previous.human, color: previous.humanColor ?? "mint" };
 	let agent: Seat | undefined = previous && { name: previous.agent, color: previous.agentColor ?? "lilac" };
 	let topic = "Open conversation";
+	let participation = style;
 	async function askName(title: string, color: Color, taken: Seat[]) {
 		const name = (await ui.input(title, undefined, { signal }))?.trim();
 		if (!name || signal.aborted) return;
@@ -38,13 +51,16 @@ export async function setupSeats(ctx: ExtensionCommandContext, previous: Names |
 			const pick = "Let my agent choose";
 			const choice = await ui.select("Your agent’s seat", [
 				{ label: manual, description: "No model call. Your agent starts off." },
-				{ label: pick, description: "One private model call to pick a name and colour." },
+				{ label: pick, description: introduction === undefined ? "One private model call to pick a name and colour." : "One private call to choose a name, colour and when to join in." },
 			], { signal });
 			if (!choice || signal.aborted) return;
 			if (choice === pick) {
 				if (!ctx.runEphemeralTurn) throw new InputError("This OMP can’t ask the agent. Choose a name yourself.");
-				try { agent = await chooseSeat(options => ctx.runEphemeralTurn!(options), [human], signal); }
-				catch {
+				try {
+					const chosen = await chooseSeat(options => ctx.runEphemeralTurn!(options), [human], signal, introduction);
+					agent = chosen;
+					participation = chosen.participation ?? "natural";
+				} catch {
 					if (signal.aborted) return;
 					ui.notify("No usable name came back. Pick one or ask again.", "warning");
 					continue;
@@ -58,10 +74,12 @@ export async function setupSeats(ctx: ExtensionCommandContext, previous: Names |
 		const choice = await ui.select(`${human.name} & ${agent.name}`, [
 			{ label: go, description: `${human.name} · ${human.color}    ${agent.name} · ${agent.color}` },
 			palette, ...(host ? [subject] : []), "Change names", "How it works",
+			...(introduction === undefined ? [] : [`Participation · ${participation}`]),
 		], { signal });
 		if (!choice || signal.aborted) return;
-		if (choice === go) return { names: { human: human.name, humanColor: human.color, agent: agent.name, agentColor: agent.color }, topic };
-		if (choice === "Change names") { human = agent = undefined; continue; }
+		if (choice === go) return { names: { human: human.name, humanColor: human.color, agent: agent.name, agentColor: agent.color }, topic, participation };
+		if (choice === `Participation · ${participation}`) participation = participation === "natural" ? "addressed" : "natural";
+		if (choice === "Change names") { human = agent = undefined; participation = "natural"; continue; }
 		if (choice === "How it works") await howItWorks(ctx);
 		if (choice === palette) {
 			const names = Object.keys(colors) as Color[];
@@ -98,12 +116,15 @@ export function meetingChat(pi: ExtensionAPI, ctx: ExtensionCommandContext, room
 	let unlisten: (() => void) | undefined;
 	function refresh() {
 		if (!active) return;
-		inline!.update(room.view, { aside, enabled: discussion.enabled, privateLines: discussion.privateLines, whispering: discussion.whispering, menuOpen: dialog });
+		// The chat shows private lines too, so nothing stays unread while it is open.
+		discussion.readPrivate?.();
+		inline!.update(room.view, { aside, enabled: discussion.enabled, timeline: discussion.timeline, privateLines: discussion.privateLines,
+			activity: discussion.activity, whispering: discussion.whispering, lost: !!room.host && room.connections.some(p => p.state === "lost") });
 	}
 	function flip() {
 		if (!active || dialog || room.view.phase !== "live") return;
-		if (ui.getEditorText().trim()) return ui.notify("Finish this draft before changing audience.", "info");
-		if (!aside && !ctx.runEphemeralTurn) return ui.notify("Private replies need OMP side turns.", "warning");
+		if (ui.getEditorText().trim()) return ui.notify("Send or clear this draft before you change who gets it.", "info");
+		if (!aside && !discussion.native && !ctx.runEphemeralTurn) return ui.notify("Private replies need OMP side turns.", "warning");
 		aside = !aside;
 		refresh();
 	}
@@ -138,7 +159,7 @@ export function meetingChat(pi: ExtensionAPI, ctx: ExtensionCommandContext, room
 			if (!active || event.source !== "interactive" || source.agent.kind !== "main" || source.mode !== "tui" ||
 				source.sessionManager.getSessionId() !== session || /^\s*(?:[\/!]|\$\$?\s|[-=]>)/.test(event.text)) return;
 			try {
-				if (dialog || !source.isIdle() || source.getPendingToolApprovals().length || event.images?.length) {
+				if (dialog || (!discussion.native && !source.isIdle()) || source.getPendingToolApprovals().length || event.images?.length) {
 					throw new InputError("Not sent. Use plain text in the room after the current action finishes.");
 				}
 				if (!event.text.trim()) return { handled: true };

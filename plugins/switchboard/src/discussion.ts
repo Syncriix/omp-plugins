@@ -25,12 +25,12 @@ type Options = {
 };
 
 /** `after` counts the room messages this side had when the line was said. */
-type Aside = { after: number; line: ConversationLine };
+export type Aside = { after: number; line: ConversationLine };
 
 const SAY = "SAY\n";
 
 // Consent and private memory cover these identities and this topic, independent of display order.
-function audience({ phase, topic, self, members }: View): string | undefined {
+export function audience({ phase, topic, self, members }: View): string | undefined {
 	if (phase !== "live" || !members.some(member => member.id === self)) return;
 	const recipients = members.map(({ id, human, agent }) => ({ id, human, agent }));
 	recipients.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -38,12 +38,12 @@ function audience({ phase, topic, self, members }: View): string | undefined {
 }
 
 // The thread is drawn in a terminal, and neither pasted text nor a model reply has passed the room's checks.
-function clean(text: string) {
+export function clean(text: string) {
 	return text.replace(/\r\n?/g, "\n").replaceAll("\t", "    ").replace(/[^\S\n ]|[\p{Bidi_Control}\p{Cc}]/gu, c => c === "\n" ? c : " ").trim();
 }
 
 /** One chronology of room and private lines, as this side experienced it. */
-function conversation({ topic, self, members, messages }: View, asides: readonly Aside[], guidance?: string): Conversation {
+export function conversation({ topic, self, members, messages }: View, asides: readonly Aside[], guidance?: string): Conversation {
 	const names = new Map(members.map(member => [member.id, member]));
 	const { human: operator, agent: you } = names.get(self)!;
 	const turns: ConversationLine[] = [];
@@ -68,8 +68,15 @@ export type Discussion = {
 	dispose(): void;
 	readonly enabled: boolean;
 	readonly privateLines: readonly ConversationLine[];
+	/** Ordered public lines and this operator's private thread, for local display only. */
+	readonly timeline?: readonly ConversationLine[];
 	/** A private reply is on its way. */
 	readonly whispering: boolean;
+	readonly unread?: number;
+	readonly native?: boolean;
+	readonly activity?: string;
+	readonly activityLog?: readonly string[];
+	readPrivate?(): void;
 };
 
 export function createDiscussion(options: Options): Discussion {
@@ -260,6 +267,7 @@ export function createDiscussion(options: Options): Discussion {
 		},
 		get enabled() { return enabled; },
 		get privateLines() { return asides.map(aside => aside.line); },
+		get timeline() { return room ? conversation(room, asides).turns : undefined; },
 		get whispering() { return asking !== undefined; },
 	};
 }
