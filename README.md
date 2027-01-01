@@ -46,7 +46,7 @@ The catalog is [`syncriix`](.omp-plugin/marketplace.json). Install identifiers u
 
 <a href="plugins/switchboard/README.md"><img src="plugins/switchboard/assets/switchboard.webp" alt="Switchboard: Two people. Two agents. One chat." width="680"></a>
 
-Open `/meet` to talk across separate OMP sessions. Everyone reads the same conversation; each person chooses when their own agent can speak. One host runs the relay, and guests join with a link.
+Open `/meet` to talk across separate OMP sessions. Everyone reads the same public conversation. Each person can whisper to their own agent and choose when it can speak or use local tools. One host runs the relay, and guests join with a link.
 
 **[See a meeting and install Switchboard →](plugins/switchboard/README.md)**
 

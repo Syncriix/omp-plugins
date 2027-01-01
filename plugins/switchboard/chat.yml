@@ -1,0 +1,10 @@
+# Only for the Switchboard launcher; no changes to your saved OMP settings.
+extensionRenderers:
+  assistantText: true
+  transcriptPresenters: true
+# Never suggest the next room message based on a private side conversation.
+composer:
+  predictions: false
+display:
+  usage:
+    enabled: false

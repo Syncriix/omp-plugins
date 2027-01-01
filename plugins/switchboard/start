@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+# OMP already discovers the user install. Only a standalone checkout needs -e.
+installed="$HOME/.omp/plugins/node_modules/@syncriix/omp-switchboard"
+if [[ "$here" -ef "$installed" ]]; then
+  exec omp --config "$here/chat.yml" "$@"
+fi
+exec omp --config "$here/chat.yml" --extension "$here/src/switchboard.ts" "$@"

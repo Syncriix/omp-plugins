@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import type { ConversationLine, DiscussionTurn } from "../src/discussion.ts";
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import { meetingChat } from "../src/chat.ts";
+import type { ConversationLine, Discussion, DiscussionTurn } from "../src/discussion.ts";
+import type { Meeting } from "../src/meeting.ts";
 import type { Kit } from "../src/room-ui.ts";
 import { registerSwitchboard } from "../src/switchboard.ts";
 import { config, loopback } from "./loopback.ts";
@@ -17,7 +19,8 @@ const ENTER = Symbol("Enter");
 type Answer = string | boolean | typeof ENTER | typeof ESCAPE;
 type Step = [title: string, answer: Answer | Promise<Answer>];
 type Choice = string | { label: string };
-type Sent = { content: string; excludeFromContext?: boolean; details?: { name: string } };
+type Said = { text: string; by?: { name: string; to?: { name: string } } };
+type Sent = { content: string; excludeFromContext?: boolean; details?: Said["by"] | { lines: Said[] } };
 type Source = "interactive" | "rpc" | "extension";
 type Hook = (event: unknown, ctx: unknown) => { handled?: boolean } | undefined;
 type Card = { type: string; props: { onAction(action: string): void } };
@@ -134,7 +137,12 @@ function terminal(wire: Wire, clipboard: (invite: string) => boolean | Promise<b
 	return {
 		state, dialogs, notices, copied, turns, omp, keys, submit,
 		get screen() { return draw(); },
-		get spoken() { return sent.map(({ content, details }) => details ? `${details.name}: ${content}` : content); },
+		/** Every line of the chat, in order. An arrow marks a private one. */
+		get chat() {
+			return sent.flatMap(({ content, details }) => details && "lines" in details ? details.lines : [{ text: content, by: details }])
+				.map(({ text, by }) => by ? `${by.name}${by.to ? ` → ${by.to.name}` : ""}: ${text}` : text);
+		},
+		get spoken() { return this.chat.filter(line => !line.includes(" → ")); },
 		get sent() { return sent; },
 		/** Everything this side was ever shown, was told or gave to its model. */
 		get known() {
@@ -385,7 +393,7 @@ test("an open menu takes the keys and holds text back; closing it changes nothin
 	tick();
 	assert.equal(south.turns.length, 1, "Lily is still in");
 	assert.equal(south.press(F8), true);
-	assert.match(south.screen, /Only Lily/);
+	assert.match(south.screen, /South → Lily  private/);
 });
 
 test("whispers on both sides interleave with the room and never cross", async t => {
@@ -403,7 +411,7 @@ test("whispers on both sides interleave with the room and never cross", async t 
 	assert.ok(south.press(F8));
 	await say(south, "What is still open?");
 	assert.equal(north.spoken.at(-1), "South: What is still open?", "an aside does not hide the room");
-	assert.match(north.screen, /Only Aster/);
+	assert.match(north.screen, /North → Aster  private/);
 	await answer(south, 0, "Then I will ask for Monday");
 	await answer(north, 0, "I will keep that quiet");
 	tick();
@@ -430,16 +438,26 @@ test("whispers on both sides interleave with the room and never cross", async t 
 	unknownTo(north, frames, "Our budget ends Thursday", "Then I will ask for Monday");
 	unknownTo(south, frames, "Legal has not signed", "I will keep that quiet", "Outdated draft");
 
-	assert.match(north.screen, /Legal has not signed[\s\S]*I will keep that quiet/);
+	const chat = [
+		"Open conversation", "North: Can we ship on Friday?", "North → Aster: Legal has not signed",
+		"South: What is still open?", "Aster → North: I will keep that quiet", "Lily: Monday works for us.",
+	];
+	assert.deepEqual(north.chat, chat);
+	assert.deepEqual(south.chat, [
+		"Open conversation", "North: Can we ship on Friday?", "South → Lily: Our budget ends Thursday",
+		"South: What is still open?", "Lily → South: Then I will ask for Monday", "Lily: Monday works for us.",
+	]);
+	assert.doesNotMatch(north.screen, /Legal has not signed|I will keep that quiet/, "no second place for private lines");
 	assert.ok(north.press(F8));
-	assert.doesNotMatch(north.screen, /Legal has not signed|I will keep that quiet/);
+	assert.match(north.screen, /North → Everyone/);
+	assert.deepEqual(north.chat, chat, "F8 changes only who gets the next message");
 	assert.deepEqual([north.omp, south.omp], [[], []]);
 });
 
 test("/meet whisper changes only the audience of an empty active composer", async t => {
 	const { north, south, say, answer, frames } = await meeting(t);
 	await north.run("/meet whisper");
-	assert.match(north.screen, /Only Aster/);
+	assert.match(north.screen, /North → Aster  private/);
 	await say(north, "One thought for you");
 	await answer(north, 0, "I will keep it in mind");
 	unknownTo(south, frames, "One thought for you", "I will keep it in mind");
@@ -447,6 +465,43 @@ test("/meet whisper changes only the audience of an empty active composer", asyn
 	assert.match(north.screen, /Everyone/);
 	await say(north, "Hello");
 	assert.equal(south.spoken.at(-1), "North: Hello");
+});
+
+test("a private line that the main agent starts shows in the open chat at once; F8 waits for an empty composer", () => {
+	const sent: Sent[] = [];
+	const state = { idle: true, editor: "", row: "", unread: 0 };
+	const timeline: ConversationLine[] = [];
+	const chat = meetingChat({ sendMessage: (message: Sent) => sent.push(message) } as unknown as ExtensionAPI, {
+		sessionManager: { getSessionId: () => "session-1" }, isIdle: () => state.idle, hasPendingMessages: () => false, getPendingToolApprovals: () => [],
+		ui: {
+			getEditorText: () => state.editor, notify() {}, onTerminalInput: () => () => {},
+			setWidget(_key: string, content?: string[]) { state.row = content?.join("\n") ?? ""; },
+		},
+	} as unknown as ExtensionCommandContext, {
+		connections: [], view: {
+			phase: "live", topic: "Open conversation", self: "a", messages: [], typing: [],
+			members: [{ id: "a", human: "North", agent: "Aster" }, { id: "b", human: "South", agent: "Lily" }],
+		},
+	} as unknown as Meeting, {
+		native: true, enabled: true, whispering: false, timeline, privateLines: timeline, readPrivate() { state.unread = 0; },
+	} as unknown as Discussion);
+	chat.enter();
+	timeline.push({ audience: "private", from: "Aster", text: "Check the backup" });
+	state.unread = 1;
+	state.idle = false;
+	chat.update(false);
+	assert.deepEqual(sent.map(({ content }) => content), ["Open conversation", "Check the backup"]);
+	assert.match(state.row, /Aster → North  private: Check the backup\nNorth → Everyone/, "OMP holds the line, so it shows above the composer");
+	assert.deepEqual([chat.aside, state.unread], [false, 0]);
+
+	state.editor = "Half a thought";
+	chat.flip();
+	assert.match(state.row, /North → Everyone/);
+	state.editor = "";
+	state.idle = true;
+	chat.flip();
+	assert.match(state.row, /^North → Aster  private/);
+	assert.equal(sent.length, 2);
 });
 
 for (const whispering of [false, true]) {
@@ -561,8 +616,8 @@ test("back and re-entry show every message once and need a new opt-in", async t 
 		assert.deepEqual(south.spoken, ["Open conversation", "North: One", "North: Two"]);
 		assert.match(south.screen, /Everyone/, "re-entry never resumes an aside");
 		assert.ok(south.press(F8));
-		for (const text of ["Hold my question", "It is on hold"]) assert.equal(south.screen.split(text).length, 2, text);
-		assert.equal(south.keys.size, 2, "one F8 listener and one scroll listener");
+		assert.deepEqual(south.chat, ["Open conversation", "North: One", "South → Lily: Hold my question", "Lily → South: It is on hold", "North: Two"]);
+		assert.equal(south.keys.size, 1, "one F8 listener; Page Up and Page Down stay with OMP");
 		await south.run("/meet", ["Open conversation", "Back to private OMP"]);
 		assert.equal(south.keys.size, 0);
 	}
@@ -663,8 +718,8 @@ for (const event of ["session_tree", "session_branch", "session_switch", "sessio
 			assert.deepEqual(south.spoken, ["Open conversation", "North: Before", "North: During"]);
 			assert.match(south.screen, /Everyone/);
 			assert.ok(south.press(F8), "entering takes F8 back");
-			assert.match(south.screen, /Only Lily/);
-			assert.equal(south.screen.split("A quiet word").length, whispering ? 2 : 1);
+			assert.match(south.screen, /South → Lily  private/);
+			assert.equal(south.chat.filter(line => line === "South → Lily: A quiet word").length, whispering ? 1 : 0);
 			assert.ok(south.press(F8));
 			assert.match(south.screen, /Everyone/);
 			await say(south, "After");

@@ -13,7 +13,7 @@
   "homepage": "https://github.com/Syncriix/omp-plugins/tree/main/plugins/switchboard",
   "bugs": "https://github.com/Syncriix/omp-plugins/issues",
   "keywords": ["omp-plugin", "omp-extension", "meetings", "collaboration", "websocket", "group-chat"],
-  "files": ["src/*.ts", "assets", "LICENSE", "README.md", "SPEC.md"],
+  "files": ["src/*.ts", "assets", "start", "chat.yml", "LICENSE", "README.md", "SPEC.md"],
   "omp": {
     "extensions": ["./src/switchboard.ts"]
   },

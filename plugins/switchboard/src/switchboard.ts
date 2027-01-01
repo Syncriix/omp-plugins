@@ -5,6 +5,8 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Extension
 import { compactInvite, parseInvite, relayOrigin, type Dial } from "./channel.ts";
 import { copyInvite } from "./copy.ts";
 import { howItWorks, meetingChat, setupSeats, type Chat } from "./chat.ts";
+import { Collaboration, registerCollaboration, type Participation, type ToolPolicy } from "./collaboration.ts";
+import { chooseTools, editProfile, introduction, readProfile, seatDefaults, toolLabels, type SavedPair } from "./profile.ts";
 import { registerTranscript } from "./inline.ts";
 import { createDiscussion, type Discussion } from "./discussion.ts";
 import { InputError, Meeting } from "./meeting.ts";
@@ -64,6 +66,9 @@ type Session = {
 	copyNext: boolean;
 	pane?: Pane;
 	guidance: string;
+	introduction: string;
+	participation: Participation;
+	tools: ToolPolicy;
 	audit: string[];
 	/** The operator's last message that did not go out. Offered again, never sent on its own. */
 	unsent: string;
@@ -82,13 +87,45 @@ function snapshot({ room, discussion, audit }: Session): Room {
 	};
 }
 
+function hostNeedsReconnect(room: Meeting) {
+	if (!room.host) return false;
+	const routes = room.connections.filter(peer => peer.admitted);
+	return routes.some(peer => peer.state === "lost") && !routes.some(peer => peer.online);
+}
+
 /** `run` starts an operator action from a click on the card. */
-function bind(pi: ExtensionAPI, ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined, run: (action: string) => void): Session {
+function bind(pi: ExtensionAPI, ctx: ExtensionCommandContext, room: Meeting, kit: Kit | undefined, run: (action: string) => void,
+	local?: { introduction: string; participation: Participation; tools?: ToolPolicy }): Session {
 	const ui = ctx.ui;
 	const sessionId = ctx.sessionManager.getSessionId();
+	let unlisten: (() => void) | undefined;
 	const session: Session = {
 		sessionId, room, guidance: "", audit: [], unsent: "", consent: new AbortController(), menuOpen: false, copyNext: false,
-		discussion: createDiscussion({
+		introduction: local?.introduction ?? "", participation: local?.participation ?? "natural",
+		tools: local?.tools ?? "ask",
+		discussion: local ? new Collaboration({
+			get introduction() { return session.introduction; },
+			get guidance() { return session.guidance; },
+			get participation() { return session.participation; },
+			get tools() { return session.tools; },
+			available: () => ctx.isIdle() && ctx.sessionManager.getSessionId() === sessionId,
+			changed() {
+				if (!session.chat?.active && session.discussion.unread) {
+					ui.notify(`Private message from ${room.self.agent}. Open /meet to read.`, "info");
+				}
+				session.render();
+			},
+			publish(text) {
+				if (ctx.sessionManager.getSessionId() !== sessionId) throw new Error("Session changed");
+				room.say("agent", text);
+			},
+			wake(kind, marker) {
+				session.audit.push(`${new Date().toISOString()} · ${kind} through #${room.view.messages.length} · main OMP turn`);
+				// This local, operator-approved control message gets OMP's normal system prompt
+				// preparation. Remote text is only in the request-scoped conversation data.
+				pi.sendMessage({ customType: "switchboard-wake", content: marker, display: true, attribution: "user" }, { triggerTurn: true, deliverAs: "followUp" });
+			},
+		}) : createDiscussion({
 			get extra() { return session.guidance; },
 			changed() { session.render(); },
 			audit(through, kind) {
@@ -138,6 +175,7 @@ function bind(pi: ExtensionAPI, ctx: ExtensionCommandContext, room: Meeting, kit
 			session.render();
 		},
 		dispose() {
+			unlisten?.();
 			session.revoke();
 			session.discussion.dispose();
 			session.chat?.close();
@@ -147,6 +185,15 @@ function bind(pi: ExtensionAPI, ctx: ExtensionCommandContext, room: Meeting, kit
 		},
 	};
 	if (ctx.mode === "tui") session.chat = meetingChat(pi, ctx, room, session.discussion);
+	if (local) {
+		// Unlike a registered shortcut, raw terminal input also reaches us over a menu.
+		unlisten = ui.onTerminalInput(data => {
+			if (!/^\x1b\[(?:20(?:;(?:1|65|129|193))?~|57372(?:;1)?u)$/.test(data)) return;
+			session.stop();
+			ui.notify(`${room.self.agent} paused.`, "info");
+			return { consume: true };
+		});
+	}
 	session.discussion.update(room.view);
 	return session;
 }
@@ -156,8 +203,12 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 	registerTranscript(pi);
 	let setupAbort: AbortController | undefined;
 	let active: Session | undefined;
+	const native = registerCollaboration(pi, ctx => {
+		if (!active || ctx.agent.kind !== "main" || active.sessionId !== ctx.sessionManager.getSessionId()) return;
+		if (active.discussion instanceof Collaboration) return active.discussion;
+	});
 	let generation = 0;
-	/** Names of the operator's last room in this process, offered for the next one. Never stored. */
+	/** Fallback for the original non-native and RPC setup. */
 	let names: Names | undefined;
 	/** Operator commands in progress, usually an open dialog. A click on the card must not stack another. */
 	let running = 0;
@@ -204,22 +255,26 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		const { room } = s;
 		const others = room.view.members.filter(m => m.id !== room.self.id);
 		const label = `Join with ${room.self.agent}`;
-		const title = others.length === 1 ? `${others[0].human} & ${others[0].agent}` : `${others.length} guests and their agents`;
+		const title = s.discussion.native ? audience(room.view).replaceAll("\n", " · ")
+			: others.length === 1 ? `${others[0].human} & ${others[0].agent}` : `${others.length} guests and their agents`;
 		while (s === active && !signal.aborted && room.view.phase === "live") {
 			const selection = await ctx.ui.select(title, [
-				{ label, description: "Uses your session and model. No spending cap. F9 pauses." },
-				{ label: "Just me", description: "Enter sends to everyone. Your agent stays quiet." },
+				{ label, description: s.discussion.native ? `${toolLabels[s.tools]} · can share context · no spending cap · F9 pauses`
+					: "Uses your session and model. No spending cap. F9 pauses." },
+				{ label: "Just me", description: s.discussion.native ? "Enter sends to everyone. Your agent can read but won’t speak." : "Enter sends to everyone. Your agent stays quiet." },
 				"Who is here", "How it works",
 			], { initialIndex: 1, signal });
 			if (!selection || active !== s || signal.aborted || room.view.phase !== "live") return;
 			if (selection === "How it works") { await howItWorks(ctx); continue; }
 			if (selection === "Who is here") { await ctx.ui.editor("Everyone in this meeting", audience(room.view)); continue; }
 			if (selection !== label && selection !== "Just me") return;
-			if (selection === label && !ctx.runEphemeralTurn) throw new InputError("This provider needs a tool-free side turn. Choose Just me.");
+			if (selection === label && hostNeedsReconnect(room)) throw new InputError("Reconnect your relay first: /switchboard reconnect");
+			if (selection === label && !s.discussion.native && !ctx.runEphemeralTurn) throw new InputError("This provider needs a tool-free side turn. Choose Just me.");
 			s.chat!.enter();
 			if (!s.chat!.active) return;
 			ctx.ui.setWidget("switchboard", undefined);
-			if (selection === label) s.discussion.enable();
+			if (selection === label && s.discussion instanceof Collaboration) s.discussion.join();
+			else if (selection === label) s.discussion.enable();
 			else s.revoke();
 			s.render();
 			return;
@@ -244,14 +299,24 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		// OMP opens a confirmation on "Yes", and long details can scroll. A repeated Enter must not approve it.
 		const confirm = (title: string, message: string, signal?: AbortSignal) => ui.confirm(title, message, { initialIndex: 1, signal });
 		const s = active;
-		const quick = tui && action === "meet";
+		const direct = native && tui && (action === "host" || action === "join");
+		const quick = tui && (action === "meet" || direct);
+		let pair: SavedPair | undefined;
+		if (direct) {
+			action = action === "host" ? "create" : "join";
+			pair = seatDefaults(action === "create").read();
+		}
+		const finalGuest = (quick || action === "admit") && native && s?.room.inLobby && s.room.host && s.room.connections.length === 1
+			&& s.room.connections.some(p => p.candidate && p.online && !p.admitted);
+		if (direct && s) return ui.notify("Leave this meeting before starting another.", "warning");
 		if (quick && s?.chat?.active) {
 			const live = s.room.view.phase === "live";
 			const toggle = s.discussion.enabled ? "stop" : "enable";
 			const options = [
 				...(live ? [[toggle, `${toggle === "stop" ? "Pause" : "Bring in"} ${s.room.self.agent}`]] : []),
 				...(s.room.connections.some(p => p.state === "lost") ? [["reconnect", "Reconnect"]] : []),
-				["status", "Who is here"], ["brief", "Private guidance"], ["audit", "Model usage"],
+				["status", "Who is here"], ["brief", "Private guidance"], ["audit", s.discussion.native ? "Turn history" : "Model usage"],
+				...(s.discussion.native ? [["profile", "Agent introduction"], ["tools", `Room tools · ${toolLabels[s.tools]}`]] : []),
 				["back", "Back to private OMP"], ["help", "How it works"],
 				["leave", s.room.host ? "End meeting for everyone" : "Leave meeting"],
 			];
@@ -261,11 +326,25 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			if (!action) return;
 		} else if (quick && s?.room.view.phase === "live") {
 			return enter(s, ctx);
-		} else if (quick && !s) {
-			const choice = await ui.select("Switchboard", ["Start a meeting", "Join a meeting", "How it works"]);
+		} else if (finalGuest) {
+			action = "admit";
+		} else if (quick && !s && !direct) {
+			const host = native ? seatDefaults(true).read() : undefined;
+			const guest = native ? seatDefaults(false).read() : undefined;
+			const start = host ? `Start as ${host.names.human} & ${host.names.agent}` : "Start a meeting";
+			const join = guest ? `Join as ${guest.names.human} & ${guest.names.agent}` : "Join a meeting";
+			const choice = await ui.select("Switchboard", [
+				start, join, ...(host ? ["Host with different settings"] : []), ...(guest ? ["Join with different settings"] : []),
+				...(native ? ["Agent introduction", "Room tools"] : []), "How it works",
+			]);
 			if (!choice || stale()) return;
 			if (choice === "How it works") return howItWorks(ctx);
-			action = choice === "Start a meeting" ? "create" : "join";
+			if (choice === "Agent introduction") action = "profile";
+			else if (choice === "Room tools") action = "tools";
+			else {
+				action = choice === start || choice === "Host with different settings" ? "create" : "join";
+				pair = choice === start ? host : choice === join ? guest : undefined;
+			}
 		} else if (!action || action === "meet") {
 			const now = s && snapshot(s);
 			const options = actions(now);
@@ -275,6 +354,29 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			// RPC clients may still answer with the action's name.
 			action = options[items.findIndex(item => item.label === picked)] ?? picked;
 		}
+		if (action === "tools") {
+			if (!tui || !native) throw new InputError("Room tools require the interactive main agent.");
+			if (!ctx.isIdle()) throw new InputError("Finish this turn before changing room tools.");
+			setupAbort = new AbortController();
+			const policy = await chooseTools(ctx, setupAbort.signal, s?.tools);
+			if (!policy || stale()) return;
+			if (s) {
+				if (!ctx.isIdle()) s.stop();
+				s.tools = policy;
+			}
+			ui.notify(`Room tools: ${toolLabels[policy]}. Saved locally.`, "info");
+			return;
+		}
+		if (action === "profile") {
+			if (!tui || !native) throw new InputError("Agent introductions require interactive OMP with extension tools.");
+			setupAbort = new AbortController();
+			const saved = await editProfile(ctx, setupAbort.signal);
+			if (saved === undefined || stale()) return;
+			names = undefined;
+			if (s) { s.introduction = saved; s.stop(); }
+			ui.notify(s ? "Introduction saved. Public replies paused; new instructions apply next turn." : "Introduction saved for your meetings.", "info");
+			return;
+		}
 		if (action === "create" || action === "join") {
 			if (s) return ui.notify("You are already in a room. Leave it first: /switchboard leave", "warning");
 			// Find a missing relay before asking for anything.
@@ -282,7 +384,12 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			const kit = tui ? await nodes() : undefined;
 			const registration = new AbortController();
 			setupAbort = registration;
-			const seats = quick ? await setupSeats(ctx, names, registration.signal, !!setup) : undefined;
+			const profile = tui && native ? readProfile() : undefined;
+			const intro = profile && introduction(profile);
+			const cache = profile && quick ? seatDefaults(!!setup) : undefined;
+			const saved = cache?.read();
+			const seats = pair ? { ...pair, topic: "Open conversation" }
+				: quick ? await setupSeats(ctx, profile ? saved?.names : names, registration.signal, !!setup, intro, saved?.participation) : undefined;
 			if (quick && (!seats || stale() || registration.signal.aborted)) return;
 			const ask = async (title: string, last?: string) => {
 				const answer = await ui.input(title, last);
@@ -318,7 +425,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			const room = new Meeting(identity, options, {
 				update(view) {
 					if (active?.room !== room) return;
-					if (view.phase === "offline" || view.phase === "ended") active.revoke();
+					if (view.phase === "offline" || view.phase === "ended" || hostNeedsReconnect(room)) active.revoke();
 					active.discussion.update(view);
 					active.render();
 					if (active.copyNext) {
@@ -340,7 +447,11 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				// Stopping must not wait behind a dialog or another action.
 				if (next === "stop") active.stop();
 				else if (!running) void handle(next === "" ? "meet" : next, ctx);
-			});
+			}, intro === undefined ? undefined : { introduction: intro, participation: seats?.participation ?? "natural", tools: profile?.tools });
+			if (cache && seats && !pair) {
+				try { cache.save(seats); }
+				catch { ui.notify("Meeting opened. Couldn't remember your seats for next time.", "warning"); }
+			}
 			if (setup && quick) {
 				active.copyNext = true;
 				room.invite();
@@ -396,6 +507,24 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				const verify = who + (admit
 					? `Compare this fingerprint privately first:\n${peer.fingerprint}`
 					: "The link stops working at once. To invite someone again, create a new link.");
+				if (finalGuest && admit) {
+					const fingerprint = peer.fingerprint;
+					const selected = await ui.select(`Compare: ${fingerprint}`, [
+						{ label: "Admit and start", description: "Lock these seats and choose who speaks." },
+						{ label: "Keep waiting", description: who.trim() }, "Admit without starting",
+					], { initialIndex: 1, signal: s.consent.signal });
+					if (stale() || (selected !== "Admit and start" && selected !== "Admit without starting")) return;
+					const [now] = room.connections;
+					if (!room.inLobby || room.connections.length !== 1 || !now?.online || now.id !== peer.id || now.fingerprint !== fingerprint || now.admitted) {
+						throw new InputError("The waiting guest changed. Check the fingerprint again.");
+					}
+					room.decide(peer.id, true);
+					if (selected === "Admit and start") {
+						room.start();
+						await enter(s, ctx);
+					}
+					break;
+				}
 				if (await confirm(title, verify) && !stale()) {
 					room.decide(peer.id, admit);
 					if (quick && admit && room.connections.every(p => p.online && p.admitted)) {
@@ -418,8 +547,12 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			}
 			case "enable": {
 				if (view.phase !== "live") return ui.notify(`${me} can speak only while the meeting is live.`, "warning");
-				if (!ctx.runEphemeralTurn) return ui.notify("This OMP cannot run a separate turn for the room, so your agent cannot speak here. You still can.", "warning");
-				const warning = tui ? `${me} can speak from this session. No spending cap. F9 pauses.`
+				if (!discussion.native && !ctx.runEphemeralTurn) return ui.notify("This OMP cannot run a separate turn for the room, so your agent cannot speak here. You still can.", "warning");
+				if (hostNeedsReconnect(room)) {
+					throw new InputError("Reconnect your relay before bringing your agent back.");
+				}
+				const warning = discussion.native ? `${audience(view)}\n${me} can share what it knows. ${toolLabels[s.tools]}. No spending cap. F9 pauses public speech.`
+					: tui ? `${me} can speak from this session. No spending cap. F9 pauses.`
 					: `${audience(view)}\n${me} may speak using your private context. Tool-free requests have no spending cap.`;
 				const { signal } = s.consent;
 				const approved = await confirm(heading("Let your agent speak in this room?", "Enable autonomous speech for this meeting?"), warning, signal);
@@ -459,7 +592,12 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 				} else if (!states.includes("lost")) ui.notify("Your side is connected. A guest who is away reconnects from their side.", "info");
 				break;
 			}
-			case "audit": await ui.editor(heading("Model usage · estimated cost", "Local inference requests · edits ignored"), s.audit.join("\n")); break;
+			case "audit": {
+				const history = discussion.activityLog ?? [];
+				const rows = history.length ? ["Public turns · local observations", ...history, "", "All meeting requests", ...s.audit] : s.audit;
+				await ui.editor(heading(discussion.native ? "Meeting turns · see OMP for model usage" : "Model usage · estimated cost", "Local inference requests · edits ignored"), rows.join("\n"));
+				break;
+			}
 			case "transcript": await ui.editor("Room transcript · edits ignored", transcript(view).join("\n")); break;
 			case "pane": {
 				if (!s.pane) {
@@ -507,7 +645,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 		}
 	}
 	pi.registerCommand("meet", {
-		description: "Start, join or leave a Switchboard chat",
+		description: "Start, join or manage a chat · /meet host, /meet join, /meet tools",
 		async handler(args, ctx) {
 			if (args.trim() !== "whisper") return handle(args.trim() || "meet", ctx);
 			if (ctx.mode !== "tui" || ctx.agent.kind !== "main" || !ctx.hasUI) return;
