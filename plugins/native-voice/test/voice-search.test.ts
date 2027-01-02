@@ -121,6 +121,13 @@ function context({ id = "unsaved", file, branch = [], kind = "main" }:
 const found = ({ hits, skipped }: { hits: VoiceHit[]; skipped: number }) =>
 	[hits.map(hit => `${hit.sessionId}/${hit.entryId}`), skipped];
 
+test("a note recorded in a named profile is found like any other", async () => {
+	const block = clip("a");
+	const sourcePath = block.sourcePath.replace("/recordings/", "/profiles/work/recordings/");
+	save("chat", [user("a", null, { ...block, sourcePath }), ...spoken("The blue notebook.").slice(1)]);
+	assert.deepEqual(found(await searchWith(fakeSdk())(context(), "blue notebook")), [["chat/a"], 0]);
+});
+
 test("a hit is one message with all its text and notes, a spoken excerpt and the next visible reply", async () => {
 	save("chat", [
 		user("a", null, text("Typed before"), clip("one"), text("Typed between"), { type: "image", data: "hidden image" }, clip("two")),

@@ -1,7 +1,8 @@
 /**
  * Optional check against an unmodified OMP. `node --test` does not pick it up. Run it with Bun:
  *   OMP_SDK_SRC=<absolute path of pi-coding-agent/src> bun --no-install test/stock-omp.smoke.ts
- * It runs in a child process whose home, OMP profile and data directories are one temporary folder.
+ * It runs in a child process whose home, OMP profile and data directories are one temporary folder. At its end, it
+ * changes the profile with OMP's own function and checks that the recordings follow.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -216,5 +217,37 @@ async function smoke(root: string, sdk: string) {
 
 	assert.deepEqual(stored(), original);
 	assert.deepEqual(chat.getEntries(), []);
-	assert(!existsSync(join(environment.XDG_DATA_HOME, "omp-native-voice")));
+	const archive = join(environment.XDG_DATA_HOME, "omp-native-voice");
+	assert(!existsSync(archive));
+
+	const { getActiveProfile, setProfile } = await import(Bun.resolveSync("@oh-my-pi/pi-utils", sdk));
+	// This copy of the module is not the loaded plugin's. Like an exporter, it has only the variables that OMP sets.
+	const { storeWav } = await import("../src/archive.ts");
+	const session = chat.getSessionId();
+	const profiles = [undefined, "work", "0.b_c-d", "x".repeat(64)];
+	for (const [index, name] of profiles.entries()) {
+		setProfile(name);
+		assert.equal(getActiveProfile(), name);
+		// One second for the first profile, two for the second and so on, at two bytes a second.
+		const wav = Buffer.alloc(46 + 2 * index);
+		wav.write("RIFF\0\0\0\0WAVEfmt \x10", "latin1");
+		wav.writeUInt32LE(2, 28);
+		wav.write("data", 36);
+		wav.writeUInt32LE(2 + 2 * index, 40);
+		const place = name ? join(archive, "profiles", name) : archive;
+		assert.equal(dirname(storeWav(session, wav, new Date(AT))), join(place, "recordings", session));
+	}
+	// The plugin follows OMP's own function, not variables that a .env file changed later.
+	for (const [index, name] of profiles.entries()) {
+		setProfile(name);
+		process.env.OMP_PROFILE = process.env.PI_PROFILE = "other";
+		const shown: string[][] = [];
+		await voice.handler("list", { ...ctx, ui: { ...ctx.ui, async select(_title: string, rows: string[]) { shown.push(rows); } } });
+		assert.deepEqual(shown, [[`1. 2026-01-02 03:04:05 UTC · ${index + 1}.0 s`]], name);
+	}
+	for (const name of ["..", "../work", "a/b", ".hidden", "work.", "Work", "x".repeat(65)]) {
+		assert.throws(() => setProfile(name), name);
+		process.env.OMP_PROFILE = name;
+		assert.throws(() => storeWav(session, Buffer.alloc(0), new Date(AT)), /Invalid OMP profile/, name);
+	}
 }

@@ -6,14 +6,17 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { importClip, listClips } from "../src/archive.ts";
+import { archivedClipId, archivePath, importClip, listClips, privateDirectories, storeWav } from "../src/archive.ts";
 
-const environment = { XDG_DATA_HOME: process.env.XDG_DATA_HOME, HOME: process.env.HOME };
+const environment = Object.fromEntries(["XDG_DATA_HOME", "HOME", "OMP_PROFILE", "PI_PROFILE"]
+	.map(name => [name, process.env[name]]));
 let temp: string;
 let recordings: string;
 
 beforeEach(() => {
 	temp = mkdtempSync(join(tmpdir(), "native-voice-archive-"));
+	delete process.env.OMP_PROFILE;
+	delete process.env.PI_PROFILE;
 	process.env.XDG_DATA_HOME = join(temp, "data");
 	recordings = join(temp, "data", "omp-native-voice", "recordings");
 });
@@ -144,4 +147,101 @@ test("without an absolute XDG_DATA_HOME the archive is under the home directory"
 	assert.equal(dirname(clip.path), expected);
 	delete process.env.XDG_DATA_HOME;
 	assert.deepEqual(listClips("session-1"), [clip]);
+});
+
+test("an archive outside the current data directory has no private directory chain", () => {
+	const oldArchive = archivePath();
+	process.env.XDG_DATA_HOME = join(temp, "elsewhere");
+	assert.throws(() => privateDirectories(oldArchive), /outside Native Voice storage/);
+});
+
+test("a named profile has a private archive of its own, and no profile sees another one's clips", () => {
+	const data = dirname(recordings);
+	const sound = (level: number) => wav(Buffer.alloc(100, level));
+	const savedAt = new Date("2026-01-02T03:04:05.678Z");
+	const standard = storeWav("session-1", sound(1), savedAt, sound(2));
+	assert.equal(dirname(standard), join(recordings, "session-1"));
+	const before = readdirSync(data, { recursive: true }).sort();
+
+	process.env.OMP_PROFILE = "work";
+	const archive = join(data, "profiles", "work");
+	assert.equal(archivePath(), archive);
+	assert.deepEqual(listClips("session-1"), []);
+	assert.equal(archivedClipId(standard), undefined);
+	assert.equal(existsSync(join(data, "profiles")), false);
+	// Loose modes from elsewhere become private on the whole way down.
+	mkdirSync(archive, { recursive: true });
+	for (const directory of [data, dirname(archive), archive]) chmodSync(directory, 0o755);
+	const work = storeWav("session-1", sound(1), savedAt, sound(3));
+	assert.equal(work, join(archive, "recordings", "session-1", basename(standard)));
+	assert.deepEqual(readFileSync(join(archive, "originals", "session-1", basename(work))), sound(3));
+	for (const directory of [data, dirname(archive), archive, join(archive, "recordings"), dirname(work)]) {
+		assert.equal(statSync(directory).mode & 0o777, 0o700, directory);
+	}
+	assert.deepEqual(listClips("session-1").map(clip => clip.path), [work]);
+	assert.equal(archivedClipId(work), basename(work).slice(-20, -4));
+
+	process.env.OMP_PROFILE = "home";
+	assert.deepEqual(listClips("session-1"), []);
+	assert.equal(archivedClipId(work), undefined);
+	// The same audio is new to this profile.
+	assert.equal(dirname(importClip("session-1", work).path), join(data, "profiles", "home", "recordings", "session-1"));
+
+	delete process.env.OMP_PROFILE;
+	assert.deepEqual(listClips("session-1").map(clip => clip.path), [standard]);
+	assert.equal(archivedClipId(work), undefined);
+	assert.deepEqual(readFileSync(join(data, "originals", "session-1", basename(standard))), sound(2));
+	assert.deepEqual(readdirSync(data, { recursive: true }).filter(name => !String(name).startsWith("profiles")).sort(), before);
+});
+
+test("the profile is the one OMP selects, and the default one keeps the archive without a profile", () => {
+	const data = dirname(recordings);
+	const work = join(data, "profiles", "work");
+	const cases: [string | undefined, string | undefined, string][] = [
+		[undefined, undefined, data],
+		["work", undefined, work],
+		[" work ", "other", work],
+		[undefined, "work", work],
+		// An explicit choice of the default profile never falls through to the older variable.
+		["", "work", data],
+		[" ", "work", data],
+		["default", "work", data],
+		[undefined, "", data],
+		[undefined, "default", data],
+		["a", undefined, join(data, "profiles", "a")],
+		["0.b_c-d", undefined, join(data, "profiles", "0.b_c-d")],
+		["x".repeat(64), undefined, join(data, "profiles", "x".repeat(64))],
+		["recordings", undefined, join(data, "profiles", "recordings")],
+	];
+	for (const [omp, pi, expected] of cases) {
+		for (const [name, value] of [["OMP_PROFILE", omp], ["PI_PROFILE", pi]] as const) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		assert.equal(archivePath(), expected, JSON.stringify([omp, pi]));
+	}
+	// Without an absolute XDG_DATA_HOME, too.
+	process.env.HOME = join(temp, "home");
+	process.env.XDG_DATA_HOME = "relative";
+	process.env.OMP_PROFILE = "work";
+	assert.equal(archivePath(), join(temp, "home", ".local", "share", "omp-native-voice", "profiles", "work"));
+});
+
+test("a profile name cannot leave its folder or fall back to another archive", () => {
+	const original = source("a.wav", wav(Buffer.alloc(100, 1)));
+	const { path } = importClip("session-1", original);
+	process.env.PI_PROFILE = "work";
+	for (const name of [
+		".", "..", "../..", "../work", "work/..", "work/../..", "/tmp", "a/b", "a\\b", ".hidden", "-a", "work.", "Work", "a b",
+		"a\nb", "ä", "x".repeat(65),
+	]) {
+		process.env.OMP_PROFILE = name;
+		assert.throws(() => archivePath(), /Invalid OMP profile/, name);
+		assert.throws(() => listClips("session-1"), /Invalid OMP profile/, name);
+		assert.throws(() => importClip("session-1", original), /Invalid OMP profile/, name);
+		assert.equal(archivedClipId(path), undefined, name);
+	}
+	assert.deepEqual(readdirSync(temp).sort(), ["a.wav", "data"]);
+	assert.deepEqual(readdirSync(dirname(recordings)), ["recordings"]);
+	assert.deepEqual(readdirSync(join(recordings, "session-1")), [basename(path)]);
 });

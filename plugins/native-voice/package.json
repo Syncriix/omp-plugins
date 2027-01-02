@@ -1,6 +1,6 @@
 {
   "name": "@syncriix/omp-native-voice",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Send WAV voice notes in Oh My Pi. Optionally transcribe them on your GPU, read them inline and search your chats by spoken words.",
   "type": "module",
   "license": "BEERWARE-MIT",

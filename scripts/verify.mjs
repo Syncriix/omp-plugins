@@ -60,6 +60,7 @@ function verifySdk(scratch, version) {
 		["test", "./plugins/native-voice/test/archive-index.bun.ts"],
 		["--no-install", "plugins/native-voice/test/archive-omp.smoke.ts"],
 		["--no-install", "plugins/native-voice/test/inline-omp.smoke.ts"],
+		["--no-install", "plugins/switchboard/test/inline-omp.smoke.ts"],
 	]) {
 		execFileSync("bun", args, { cwd: root, env, stdio: "inherit", timeout: 120_000 });
 	}

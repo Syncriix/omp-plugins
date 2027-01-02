@@ -1,6 +1,6 @@
 {
   "name": "@syncriix/omp-switchboard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Meet inside OMP with your own agents, an encrypted room and private whispers.",
   "type": "module",
   "license": "BEERWARE-MIT",

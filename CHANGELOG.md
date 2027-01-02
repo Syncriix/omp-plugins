@@ -3,6 +3,14 @@
 Notable user-visible changes to this marketplace and its plugins are recorded here.
 Plugins are versioned independently; refreshing the catalog does not upgrade installed code.
 
+## Switchboard 0.2.1 — 2027-01-02
+
+- Each named OMP profile now has its own introduction, persona file setting, tool preference and last host and guest seats. Set them once per named profile. The default profile keeps its settings, and all profiles continue to share the relay credentials in `host.json`.
+
+## Native Voice 0.4.2 — 2027-01-02
+
+- Each named OMP profile now keeps its recordings, originals and private transcripts in its own archive. The default profile keeps the existing files. Older recordings are not moved, so named profiles no longer list or recover them. Transcripts already saved in chats remain visible and searchable.
+
 ## Switchboard 0.2.0 — 2027-01-01
 
 - Bring your main OMP agent into a meeting. It can check a file, run a test, whisper to you or answer the room. Only explicitly addressed public messages reach other participants. `/meet tools` asks once per automatic turn by default; you can use OMP permissions alone or block tools on those turns.
