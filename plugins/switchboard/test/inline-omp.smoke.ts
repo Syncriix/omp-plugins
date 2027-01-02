@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, SessionManager as Chat } from "@oh-my-pi/pi-coding-agent";
 import type { ConversationLine } from "../src/discussion.ts";
 import type { createInline } from "../src/inline.ts";
+import type { settingsDir } from "../src/profile.ts";
 import type { Message, View } from "../src/types.ts";
 
 const WIDTHS = [120, 80, 40, 20];
@@ -85,6 +86,7 @@ async function smoke(root: string, sdk: string) {
 	const { AuthStorage } = await load("session/auth-storage.ts");
 	const { convertToLlm } = await load("session/messages.ts");
 	const { initTheme } = await load("ui/theme/service.ts");
+	const { setProfile } = await load("@oh-my-pi/pi-utils");
 	const { Agent } = await load("@oh-my-pi/pi-agent-core");
 	const { createMockModel } = await load("@oh-my-pi/pi-ai/providers/mock");
 	const { jsx, setNativeRenderingForTest } = await load("@oh-my-pi/pi-tui");
@@ -110,8 +112,9 @@ async function smoke(root: string, sdk: string) {
 	cpSync(fileURLToPath(new URL("../src", import.meta.url)), plugin, { recursive: true });
 	const probe = join(plugin, "probe.ts");
 	writeFileSync(probe, `import { createInline, registerTranscript } from "./inline.ts";
-export default pi => { registerTranscript(pi); globalThis.switchboardProbe = { pi, createInline }; };`);
-	const shared: typeof globalThis & { switchboardProbe?: { pi: ExtensionAPI; createInline: typeof createInline } } = globalThis;
+import { settingsDir } from "./profile.ts";
+export default pi => { registerTranscript(pi); globalThis.switchboardProbe = { pi, createInline, settingsDir }; };`);
+	const shared: typeof globalThis & { switchboardProbe?: { pi: ExtensionAPI; createInline: typeof createInline; settingsDir: typeof settingsDir } } = globalThis;
 
 	/** Opens a saved chat as OMP does, but in memory. */
 	const open = async (chat: Chat, answer: () => Promise<{ content: string[] }>) => {
@@ -298,4 +301,12 @@ export default pi => { registerTranscript(pi); globalThis.switchboardProbe = { p
 		async () => ({ content: [] }));
 	assert(reopened.chat().startsWith(complete), "the saved chat draws the same");
 	inOrder(reopened.chat().slice(complete.length), ["Before you leave.", "Talk later."]);
+
+	// The plugin asks OMP for the profile. A variable that appears later, as from an .env file, does not change who you are.
+	const settings = join(environment.HOME, ".config", "omp-switchboard");
+	process.env.PI_PROFILE = "stray";
+	assert.equal(shared.switchboardProbe!.settingsDir(), settings);
+	setProfile("work");
+	process.env.OMP_PROFILE = "stray";
+	assert.equal(shared.switchboardProbe!.settingsDir(), join(settings, "profiles", "work"));
 }

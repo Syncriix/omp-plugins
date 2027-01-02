@@ -15,6 +15,7 @@ import { actions, choice, describe, HOST_FILE, lines, paint, problem, type Kit, 
 import type { Names, View } from "./types.ts";
 
 // Errors name the file and the fix, never what the file contains.
+// Every OMP profile hosts through this one relay. Who you are in a room is saved per profile, in profile.ts.
 function readHost() {
 	let fd;
 	try {
@@ -374,7 +375,7 @@ export function registerSwitchboard(pi: ExtensionAPI, dial?: Dial, hostConfig = 
 			if (saved === undefined || stale()) return;
 			names = undefined;
 			if (s) { s.introduction = saved; s.stop(); }
-			ui.notify(s ? "Introduction saved. Public replies paused; new instructions apply next turn." : "Introduction saved for your meetings.", "info");
+			ui.notify(s ? "Introduction saved. Public replies paused; new instructions apply next turn." : "Introduction saved for your meetings in this OMP profile.", "info");
 			return;
 		}
 		if (action === "create" || action === "join") {
