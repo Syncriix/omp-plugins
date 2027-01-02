@@ -291,7 +291,7 @@ const turns = branch.map(entry => voices.get(entry.id) ?? renderEntry(entry)).fi
 
 - **A `VoiceTurn`** stands for one sent message with voice notes. `text` is ready to use: typed text and clips in their original order, with every clip labeled and machine words quoted with `> `. `parts` holds the same as data, with `transcript` undefined if unavailable. Other attachments are left out.
 - **Always pass the branch.** A transcript’s entry comes later than its message, so `voiceTurn(entry)` alone misses everything saved in the session.
-- **The private file is the fallback** for notes without a session entry, so an export can contain words that aren’t in the session file.
+- **The private file is the fallback** for notes without a session entry, so an export can contain words that aren’t in the session file. It comes from the archive of the profile in `OMP_PROFILE`, or the default one. Outside OMP, set that variable to export a named profile’s chats.
 - **Have a person screen the export** before it’s shared, published or indexed.
 
 If you read session files directly, rebuild the active branch first. An entry’s `data` is a `TranscriptEntry`: `entryId` names the user message, `index` the audio block in its content, and `transcript` is the exported `Transcript` type. Its `engine` is `openvino-qwen3-asr` or `openvino-whisper`, so accept both. Its `language` is the requested one, not a detected one. Transcripts of more than 500,000 characters stay in the private file only.
@@ -308,6 +308,10 @@ originals/<session-id>/<clip>.wav    full recording, only if a pause was cut
 transcripts/<sha256>.json            transcript, only if one was made
 ```
 
+**Each named OMP profile has its own archive**, in `profiles/<name>/` inside that folder, with the same three folders. The default profile uses the paths above. `/voice list`, `/voice recover`, transcription and private transcripts use only the archive of the active profile. Native Voice never looks in another one and never moves files between them.
+
+> **Did you record in a named profile before it had its own archive?** Those files stay in the default profile’s folders, so `/voice list` and `/voice recover` no longer show them in the named profile. The sent audio and the transcripts saved in its chats stay there and stay searchable.
+
 These files and folders are created for your user only (`0600` and `0700`) on POSIX filesystems. **They are not encrypted**, and anything that backs up or syncs them copies what you said. The transcription worker gets only basic variables from OMP’s environment, such as `PATH` and `HOME`, never your API keys. A crash while recording can lose the unfinished clip.
 
 ### Delete a note
@@ -315,9 +319,9 @@ These files and folders are created for your user only (`0600` and `0700`) on PO
 Uninstalling does not delete recordings or transcripts. If you enabled [Archive indexing](#find-spoken-words-with-archivesearch), run `/voice index clear` **before** removing the plugin. To delete a note:
 
 1. Quit OMP in every window, so that no worker writes a transcript afterwards.
-2. Find the WAV under `recordings/`. Its name ends in 16 hex digits, which `/voice transcripts` shows, too.
+2. Find the WAV under `recordings/` in the [archive of that OMP profile](#privacy-and-storage). Its name ends in 16 hex digits, which `/voice transcripts` shows, too.
 3. Delete that file **and** the one with the same name under `originals/`, if there is one.
-4. Under `transcripts/`, delete the JSON file whose name starts with the same 16 digits, if there is one.
+4. Under `transcripts/` in the same archive, delete the JSON file whose name starts with the same 16 digits, if there is one.
 
 If you delete only the transcript, it can come back while the WAV exists. **None of this erases what sessions, backups or providers already hold.** The sent audio and saved transcripts stay in the OMP session, its forks and copies. Words that the agent’s search tool returned stay in the chat that asked for them. To remove them, delete those whole sessions. Don’t cut single lines out of a session file, because later entries link to earlier ones.
 
@@ -377,7 +381,7 @@ node --test plugins/native-voice/test/*.test.ts
 omp --profile voice-dev --extension "$PWD/plugins/native-voice/src/native-voice.ts"
 ```
 
-To try the agent’s tool as well, put `OMP_NATIVE_VOICE_SEARCH=1` before `omp`. Restart OMP after each code change. The `voice-dev` profile has its own chats, so even `--all` finds only notes sent there. To search your usual chats, disable the installed plugin and leave out `--profile voice-dev`. Never load both copies together.
+To try the agent’s tool as well, put `OMP_NATIVE_VOICE_SEARCH=1` before `omp`. Restart OMP after each code change. The `voice-dev` profile has its own chats and recordings, so even `--all` finds only notes sent there. To search your usual chats, disable the installed plugin and leave out `--profile voice-dev`. Never load both copies together.
 
 CI tests search, inline rendering and the Archive index against OMP 19.8.11 and `latest` on pull requests, pushes to `main`, manual runs and every Monday. [Run the same checks locally](../../CONTRIBUTING.md#work-locally). They use synthetic sessions and don’t pin or update your installation.
 

@@ -225,6 +225,33 @@ test("a note whose Qwen3-ASR transcript is in the branch is not queued again, no
 	assert.deepEqual(h.runs.map(run => run.request.sha256), [older.sha256, older.sha256]);
 });
 
+test("the worker gets the notes and the transcript folder of the OMP profile in use, and of no other", t => {
+	const profile = process.env.OMP_PROFILE;
+	t.after(() => {
+		if (profile === undefined) delete process.env.OMP_PROFILE;
+		else process.env.OMP_PROFILE = profile;
+	});
+	const sent = archive(t);
+	process.env.OMP_PROFILE = "";
+	const standard = sent("u1", 1);
+	process.env.OMP_PROFILE = "work";
+	const work = sent("u2", 2);
+	const branch = [standard.message, work.message];
+	for (const [name, note, folder] of [["work", work, join("profiles", "work")], ["", standard, ""]] as const) {
+		process.env.OMP_PROFILE = name;
+		const h = harness({}, { jobs: pendingVoiceJobs, read: readTranscript, directory: transcriptDirectory });
+		h.transcriber.reconcile(branch);
+		assert.equal(h.transcriber.status(),
+			"Transcription on · 1 voice note in this branch's queue: 0 transcribed, 1 running.");
+		assert.deepEqual(h.runs.map(({ request }) => [request.sha256, request.directory]),
+			[[note.sha256, join(temp, "data", "omp-native-voice", folder, "transcripts")]]);
+	}
+	process.env.OMP_PROFILE = "../work";
+	const h = harness({}, { jobs: pendingVoiceJobs, read: readTranscript, directory: transcriptDirectory });
+	h.transcriber.reconcile(branch);
+	assert.deepEqual(h.runs, []);
+});
+
 test("a worker's Qwen3-ASR sidecar finishes its note, but one of an unsupported engine does not", async t => {
 	const { sha256, message, transcript } = archive(t)("u1", 1);
 	const h = harness({}, { jobs: pendingVoiceJobs, read: readTranscript, directory: transcriptDirectory });

@@ -2,6 +2,7 @@
 
 The request is one JSON object on stdin:
 {"sha256", "sourcePath", "directory", "model", "language": "auto" | "en" | "de", "vocab"?, "gpuPython"?}
+The directory is omp-native-voice/transcripts, or omp-native-voice/profiles/<name>/transcripts for a named OMP profile.
 The worker writes <directory>/<sha256>.json atomically and prints nothing. Exit codes: 0 the transcript is
 written or already valid, 1 any other failure, 2 invalid setup or missing dependencies, 3 invalid or missing
 input or nothing to transcribe, such as digital silence, 4 another worker holds the lock, 5 OpenVINO finds no GPU.
@@ -48,6 +49,7 @@ WHISPER, QWEN = "openvino-whisper", "openvino-qwen3-asr"
 REQUEST = {"sha256", "sourcePath", "directory", "model", "language"}
 FIELDS = {"version", "sha256", "kind", "engine", "model", "language", "createdAt", "text"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
+PROFILE = re.compile(r"[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9_-])?")
 SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
 CLIP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z-([0-9a-f]{16})\.wav")
 CREATED = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
@@ -107,9 +109,10 @@ def transcribe(request: dict, burst: Burst) -> None:
     signal.alarm(LIMIT)
     sha, directory, model, language = (request[key] for key in ("sha256", "directory", "model", "language"))
     folder = os.path.basename(model)
+    root = os.path.dirname(directory)
+    data = data_directory(root)
     # The sidecar names the model folder in UTF-8, which cannot hold the lone surrogates of an undecodable name.
-    if not (canonical(directory) and os.path.basename(directory) == "transcripts"
-            and os.path.basename(os.path.dirname(directory)) == "omp-native-voice" and canonical(model)
+    if not (canonical(directory) and os.path.basename(directory) == "transcripts" and data and canonical(model)
             and model_name(folder) and not SURROGATE.search(folder) and os.path.isdir(model)
             and language in LANGUAGES):
         raise Exit(2)
@@ -117,25 +120,25 @@ def transcribe(request: dict, burst: Burst) -> None:
     if windows is not None and not (canonical(windows) and windows.lower().endswith(".exe")
                                     and os.path.isfile(windows)):
         raise Exit(2)
-    # The lock and the loaded model belong to one setup. Another one is a failure that passes with a new worker.
+    # The locks and the loaded model belong to one setup. Another one is a failure that passes with a new worker.
     setup = directory, model, windows
     if burst.setup and burst.setup != setup:
         raise Exit(1)
     burst.setup = setup
     hotwords = read_vocabulary(request["vocab"]) if "vocab" in request else None
-    root = os.path.dirname(directory)
-    pcm = read_recording(root, request["sourcePath"], sha)
+    pcm = read_recording(data, root, request["sourcePath"], sha)
     if pcm.count(0) == len(pcm):
         raise Exit(3)  # Digital silence, in which a model can only make up words.
     if not burst.storage:
-        burst.storage = open_storage(root)
-    storage, lock = burst.storage
+        burst.storage = open_storage(data, root)
+    storage, *locks = burst.storage
     if valid_result(storage, sha):
         return
-    # One worker at a time, across OMP processes, so that only one model is in memory. The worker holds the lock until
-    # recognize.py has ended. For later recordings of a batch, which has the lock already, this changes nothing.
+    # One worker at a time, across OMP processes and profiles, so that only one model is in memory. The worker holds the
+    # locks until recognize.py has ended. For later recordings of a batch, which has them already, this changes nothing.
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for lock in locks:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise Exit(4) from None
     # The worker that held the lock may have written this transcript.
@@ -184,6 +187,15 @@ def canonical(path: str) -> bool:
     return os.path.isabs(path) and os.path.normpath(path) == path and "\0" not in path
 
 
+def data_directory(root: str) -> str | None:
+    """The folder omp-native-voice that is the archive `root` or holds it for a named OMP profile."""
+    profiles, name = os.path.split(root)
+    data, folder = os.path.split(profiles)
+    if folder == "profiles" and os.path.basename(data) == "omp-native-voice" and PROFILE.fullmatch(name):
+        return data
+    return root if name == "omp-native-voice" else None
+
+
 def read_vocabulary(path: str) -> str | None:
     """Hints for either engine from a small UTF-8 file of comma-separated terms."""
     if not canonical(path):
@@ -211,15 +223,15 @@ def engine_of(model: str) -> str:
     return QWEN if isinstance(config, dict) and config.get("model_type") == "qwen3_asr" else WHISPER
 
 
-def read_recording(root: str, path: str, sha: str) -> bytes:
-    """The samples of an archived recording whose bytes hash to sha. Follows no links at or below root."""
+def read_recording(data: str, root: str, path: str, sha: str) -> bytes:
+    """The samples of a recording in the archive root whose bytes hash to sha. Follows no links at or below data."""
     session, name = os.path.split(path)
     clip = CLIP.fullmatch(name)
     if not (canonical(path) and clip and clip[1] == sha[:16] and SESSION.fullmatch(os.path.basename(session))
             and os.path.dirname(session) == os.path.join(root, "recordings")):
         raise Exit(3)
     try:
-        file = open(open_below(root, "recordings", os.path.basename(session), name, flags=FILE), "rb")
+        file = open(open_below(data, path, flags=FILE), "rb")
     except OSError:
         raise Exit(3) from None
     with file:
@@ -231,14 +243,15 @@ def read_recording(root: str, path: str, sha: str) -> bytes:
     return pcm_samples(wav)
 
 
-def open_below(root: str, *names: str, flags: int) -> int:
-    """Opens root/names... without following a link at root or below."""
-    directory = os.open(root, DIRECTORY)
+def open_below(data: str, path: str, flags: int) -> int:
+    """Opens path, which is data or inside it, without following a link at data or below."""
+    *names, last = os.path.relpath(path, data).split("/")
+    directory = os.open(data, DIRECTORY)
     try:
-        for name in names[:-1]:
+        for name in names:
             parent, directory = directory, os.open(name, DIRECTORY, dir_fd=directory)
             os.close(parent)
-        return os.open(names[-1], flags, dir_fd=directory)
+        return os.open(last, flags, dir_fd=directory)
     finally:
         os.close(directory)
 
@@ -266,10 +279,13 @@ def pcm_samples(wav: bytes) -> bytes:
     raise Exit(3)
 
 
-def open_storage(root: str) -> tuple[int, int]:
-    """The private transcript directory and its lock file, created if missing. Follows no links."""
+def open_storage(data: str, root: str) -> tuple[int, int, int]:
+    """
+    The private transcript directory of the archive root and its lock file, created if missing, and the data directory,
+    which serves as the lock of all profiles. Follows no links.
+    """
     try:
-        parent = os.open(root, DIRECTORY)
+        parent = open_below(data, root, flags=DIRECTORY)
         try:
             with contextlib.suppress(FileExistsError):
                 os.mkdir("transcripts", 0o700, dir_fd=parent)
@@ -281,9 +297,10 @@ def open_storage(root: str) -> tuple[int, int]:
             raise Exit(2)
         os.fchmod(directory, 0o700)  # mkdir does not change a directory that exists
         lock = os.open(".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
+        shared = os.open(data, DIRECTORY)
     except OSError:
         raise Exit(2) from None
-    return directory, lock
+    return directory, lock, shared
 
 
 def valid_result(directory: int, sha: str) -> bool:
@@ -332,7 +349,7 @@ def model_name(name: str) -> bool:
 
 class Burst:
     """
-    What the recordings of one worker share: the transcript directory with its lock, and recognize.py with its model.
+    What the recordings of one worker share: the transcript directory with the locks, and recognize.py with its model.
     Each opens for the first recording that needs it and stays until the worker ends.
     """
 
