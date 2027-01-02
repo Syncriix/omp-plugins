@@ -290,9 +290,9 @@ function tone(seconds: number, silences: number[]) {
 }
 
 /** Saves a file in the archive under the name Native Voice gives it and returns its job. */
-function record(content: Buffer, session = SESSION) {
+function record(content: Buffer, session = SESSION, archive = root) {
 	const sha256 = createHash("sha256").update(content).digest("hex");
-	const sourcePath = join(root, "recordings", session, `2026-01-02T03-04-05-678Z-${sha256.slice(0, 16)}.wav`);
+	const sourcePath = join(archive, "recordings", session, `2026-01-02T03-04-05-678Z-${sha256.slice(0, 16)}.wav`);
 	mkdirSync(dirname(sourcePath), { recursive: true, mode: 0o700 });
 	writeFileSync(sourcePath, content, { mode: 0o600 });
 	return { sha256, sourcePath };
@@ -789,6 +789,65 @@ test("while another process holds the lock the worker is busy and writes nothing
 	}
 	assert.deepEqual(readdirSync(directory), [".lock"]);
 	assert.equal(run(job).status, 0);
+});
+
+test("a named profile's worker reads and writes only in that profile's archive", { skip }, () => {
+	const standard = record(wav(pcm([1])));
+	const archive = join(root, "profiles", "work");
+	const transcripts = join(archive, "transcripts");
+	const work = record(wav(pcm([1])), SESSION, archive);
+	assert.equal(run({ ...work, directory: transcripts }).status, 0);
+	assert.deepEqual(readdirSync(transcripts).sort(), [".lock", `${work.sha256}.json`]);
+	assert.equal(statSync(transcripts).mode & 0o777, 0o700);
+	assert.deepEqual(readdirSync(root).sort(), ["profiles", "recordings"]);
+	// A recording of another profile is no input, in either direction.
+	assert.deepEqual(run({ ...standard, directory: transcripts }), { status: 3, calls: [] });
+	assert.deepEqual(run(work), { status: 3, calls: [] });
+	assert.equal(existsSync(directory), false);
+	// A profile can have any name that OMP accepts, even this one.
+	const namesake = join(root, "profiles", "omp-native-voice");
+	const job = record(wav(pcm([2])), SESSION, namesake);
+	assert.equal(run({ ...job, directory: join(namesake, "transcripts") }).status, 0);
+	assert.deepEqual(readdirSync(join(namesake, "transcripts")).sort(), [".lock", `${job.sha256}.json`]);
+});
+
+test("a folder that is no profile's archive, or a link to one, is a setup error or no input", { skip }, () => {
+	for (const name of ["..", ".hidden", "Work", "work.", "a b", "x".repeat(65), join("a", "b"), ""]) {
+		const archive = `${root}/profiles/${name}`;
+		const job = record(wav(pcm([1])), SESSION, archive);
+		assert.deepEqual(run({ ...job, directory: `${archive}/transcripts` }), { status: 2, calls: [] }, name);
+	}
+	for (const archive of [join(root, "other", "work"), join(temp, "profiles", "work")]) {
+		const job = record(wav(pcm([1])), SESSION, archive);
+		assert.deepEqual(run({ ...job, directory: join(archive, "transcripts") }), { status: 2, calls: [] }, archive);
+	}
+	const real = join(root, "profiles", "real");
+	const job = record(wav(pcm([1])), SESSION, real);
+	const through = (archive: string) => ({
+		sha256: job.sha256, directory: join(archive, "transcripts"), sourcePath: join(archive, job.sourcePath.slice(real.length)),
+	});
+	symlinkSync(real, join(root, "profiles", "linked"));
+	assert.deepEqual(run(through(join(root, "profiles", "linked"))), { status: 3, calls: [] });
+	const other = join(temp, "other", "omp-native-voice");
+	mkdirSync(other, { recursive: true });
+	symlinkSync(join(root, "profiles"), join(other, "profiles"));
+	assert.deepEqual(run(through(join(other, "profiles", "real"))), { status: 3, calls: [] });
+	assert.equal(existsSync(join(real, "transcripts")), false);
+	assert.equal(run(through(real)).status, 0);
+});
+
+test("the workers of all profiles take turns, so that only one model is loaded", { skip }, async () => {
+	const jobs = ["", "work", "home"].map((name, index) => {
+		const archive = name ? join(root, "profiles", name) : root;
+		return { ...record(wav(pcm([index + 1])), SESSION, archive), directory: join(archive, "transcripts") };
+	});
+	for (const holder of jobs) {
+		const batch = startBatch();
+		assert.equal(await batch.send(line({ ...holder, ...record(wav(pcm([9])), SESSION, dirname(holder.directory)) })), "0\n");
+		for (const job of jobs) assert.equal(run(job).status, 4, `${holder.directory} ${job.directory}`);
+		assert.equal((await batch.end()).status, 0);
+	}
+	for (const job of jobs) assert.equal(run(job).status, 0);
 });
 
 test("damaged, foreign and linked transcripts are replaced, never trusted or followed", { skip }, () => {

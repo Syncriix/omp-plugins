@@ -5,19 +5,18 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { selectedProfile } from "./archive-paths.ts";
 import type { Clip } from "./recorder.ts";
 
 /** Time saved in UTC, then the start of the content's SHA-256. Sorts by time and pastes without quotes. */
 const CLIP_NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{16}\.wav$/;
 // The id becomes a directory name, so it must not contain a path.
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+// OMP's own rule, except that OMP also refuses the device names of Windows. The name becomes a directory name, too.
+const PROFILE_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?$/;
 
-/**
- * The private data directory. Not created here. It has `recordings/<session id>/<clip>` and `transcripts/`.
- * If long pauses were cut from a clip, `originals/<session id>/<clip>` is the full recording under the same name,
- * so the hash in that name is the clip's.
- */
-export function archivePath(): string {
+/** The private data directory of Native Voice. It is the default profile's archive and has those of the named ones. */
+function dataPath(): string {
 	const configured = process.env.XDG_DATA_HOME;
 	// The XDG specification says to ignore a relative path.
 	const data = configured && isAbsolute(configured) ? configured : join(homedir(), ".local", "share");
@@ -25,15 +24,40 @@ export function archivePath(): string {
 }
 
 /**
- * The 16 hex digits in the name of a clip at its exact place in any session's archive, from the path alone.
+ * The private archive of the OMP profile in use. Not created here. It has `recordings/<session id>/<clip>` and
+ * `transcripts/`. If long pauses were cut from a clip, `originals/<session id>/<clip>` is the full recording under the
+ * same name, so the hash in that name is the clip's. A named profile has all of this in `profiles/<name>/`, and nothing
+ * looks for its notes anywhere else. Throws for a name that OMP refuses, rather than use another profile's archive.
+ */
+export function archivePath(): string {
+	const profile = selectedProfile();
+	if (!profile) return dataPath();
+	if (!PROFILE_NAME.test(profile)) throw new Error(`Invalid OMP profile: ${JSON.stringify(profile)}`);
+	return join(dataPath(), "profiles", profile);
+}
+
+/** Every directory from the private data directory down to this one, which must be in an archive. */
+export function privateDirectories(directory: string): string[] {
+	const data = dataPath();
+	const directories = [directory];
+	while (directories[0] !== data) directories.unshift(dirname(directories[0]));
+	return directories;
+}
+
+/**
+ * The 16 hex digits in the name of a clip at its exact place in this profile's archive, from the path alone.
  * A forked chat can send a clip from its parent's session. Callers still have to check the full hash.
  */
 export function archivedClipId(path: string): string | undefined {
 	const session = basename(dirname(path));
 	const name = basename(path);
 	if (!SESSION_ID.test(session) || !CLIP_NAME.test(name)) return;
-	// Rejects relative paths, `..`, doubled separators and other spellings of the same file.
-	if (path !== join(archivePath(), "recordings", session, name)) return;
+	try {
+		// Rejects relative paths, `..`, doubled separators and other spellings of the same file.
+		if (path !== join(archivePath(), "recordings", session, name)) return;
+	} catch {
+		return; // An invalid profile has no archive.
+	}
 	return name.slice(-20, -4);
 }
 
@@ -103,8 +127,7 @@ export function openSession(sessionId: string, folder?: "originals"): string {
 	const session = sessionPath(sessionId, folder);
 	mkdirSync(session, { recursive: true, mode: 0o700 });
 	// mkdir does not change the mode of a directory that already exists.
-	const parent = dirname(session);
-	for (const directory of [dirname(parent), parent, session]) chmodSync(directory, 0o700);
+	for (const directory of privateDirectories(session)) chmodSync(directory, 0o700);
 	return session;
 }
 

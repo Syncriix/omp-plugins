@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { archivedClipId, archivePath } from "./archive.ts";
+import { join } from "node:path";
+import { archivedClipId, archivePath, privateDirectories } from "./archive.ts";
 
 /** A machine transcript of the WAV with this SHA-256. Unverified: nobody has checked it against the audio. */
 export interface Transcript {
@@ -62,20 +62,21 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 const LINE_BREAK = /\r\n|[\n\v\f\r\x85\u2028\u2029]/;
 /**
  * A clip in any archive: `<data>/omp-native-voice/recordings/<session id>/<clip>`, absolute, without `.`, `..` or
- * empty parts. A sent block keeps the path of the machine and data directory it was recorded on.
+ * empty parts. A named OMP profile has `profiles/<name>/` before `recordings/`. A sent block keeps the path of the
+ * machine, data directory and profile it was recorded on.
  */
-const CLIP_PATH = /^(?:[A-Za-z]:|\\)?[\\/](?:(?!\.{1,2}[\\/])[^\\/]+[\\/])*omp-native-voice[\\/]recordings[\\/][\w-]{1,128}[\\/]\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-([0-9a-f]{16})\.wav$/;
+const CLIP_PATH = /^(?:[A-Za-z]:|\\)?[\\/](?:(?!\.{1,2}[\\/])[^\\/]+[\\/])*omp-native-voice[\\/](?:profiles[\\/][a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?[\\/])?recordings[\\/][\w-]{1,128}[\\/]\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-([0-9a-f]{16})\.wav$/;
 
 /** Inline audio is hashed once per block object, as long as its data stays the same string. */
 const hashes = new WeakMap<object, { data: string; sha256?: string }>();
 
-/** Private transcripts of all sessions, one `<sha256>.json` per WAV content. Not created here. */
+/** Private transcripts of all sessions of this profile, one `<sha256>.json` per WAV content. Not created here. */
 export function transcriptDirectory(): string {
 	return join(archivePath(), "transcripts");
 }
 
 /**
- * Every note sent by the user in this branch whose path is in this machine's archive, in order, repeats included.
+ * Every note sent by the user in this branch whose path is in this profile's archive, in order, repeats included.
  * Reads no files.
  */
 export function voiceJobs(branch: readonly unknown[]): VoiceJob[] {
@@ -130,7 +131,7 @@ export function readTranscript(sha256: string): Transcript | undefined {
 		const uid = process.getuid?.() ?? 0;
 		const directory = transcriptDirectory();
 		// Neither the archive nor its transcripts may be a link to files written for something else.
-		for (const path of [dirname(directory), directory]) {
+		for (const path of privateDirectories(directory)) {
 			const folder = lstatSync(path);
 			if (!folder.isDirectory() || folder.uid !== uid) return;
 		}
@@ -204,14 +205,14 @@ function notes(blocks: SentMessage["blocks"]): Note[] {
 
 function jobs(branch: readonly unknown[], wanted: (note: Note) => boolean): VoiceJob[] {
 	return sentMessages(branch).flatMap(message => notes(message.blocks))
-		// The worker reads WAVs from this machine's archive only.
+		// The worker reads WAVs from this profile's archive only.
 		.filter(note => archivedClipId(note.sourcePath) && wanted(note))
 		.map(({ sha256, sourcePath }) => ({ sha256, sourcePath }));
 }
 
 /**
  * Reads private transcripts, each once for a whole pass, however often its audio was sent. Only a note from this
- * machine's archive has one: private words never join another path, not even one that names the same audio.
+ * profile's archive has one: private words never join another path, not even one that names the same audio.
  */
 function sidecars() {
 	const known = new Map<string, Transcript | undefined>();

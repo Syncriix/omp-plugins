@@ -11,21 +11,24 @@ import { archivedClipId, listClips } from "../src/archive.ts";
 import { startRecording } from "../src/recorder.ts";
 
 const SESSION = "0198c0de-0000-7000-8000-000000000001";
-const dataHome = process.env.XDG_DATA_HOME;
+const environment = Object.fromEntries(["XDG_DATA_HOME", "OMP_PROFILE", "PI_PROFILE"].map(name => [name, process.env[name]]));
 let temp: string;
 let archive: string;
 let originals: string;
 
 beforeEach(() => {
 	temp = mkdtempSync(join(tmpdir(), "native-voice-recorder-"));
+	for (const name of Object.keys(environment)) delete process.env[name];
 	process.env.XDG_DATA_HOME = temp;
 	archive = join(temp, "omp-native-voice", "recordings", SESSION);
 	originals = join(temp, "omp-native-voice", "originals", SESSION);
 });
 
 afterEach(() => {
-	if (dataHome === undefined) delete process.env.XDG_DATA_HOME;
-	else process.env.XDG_DATA_HOME = dataHome;
+	for (const [name, value] of Object.entries(environment)) {
+		if (value === undefined) delete process.env[name];
+		else process.env[name] = value;
+	}
 	rmSync(temp, { recursive: true, force: true });
 });
 

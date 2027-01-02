@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { voiceIndexPath, voiceSessionsRoot } from "../src/archive-paths.ts";
+import { archivePath } from "../src/archive.ts";
+import { followProfile, voiceIndexPath, voiceSessionsRoot } from "../src/archive-paths.ts";
 
 const environment = Object.fromEntries(["XDG_DATA_HOME", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE"]
 	.map(name => [name, process.env[name]]));
@@ -22,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	followProfile(undefined);
 	for (const [name, value] of Object.entries(environment)) {
 		if (value === undefined) delete process.env[name];
 		else process.env[name] = value;
@@ -65,4 +67,31 @@ test("any other agent directory holds its own data", () => {
 	for (const agent of [join(temp, "agent"), join(config, "other"), join(config, "profiles", "work", "agent")]) {
 		assertData(agent, agent);
 	}
+});
+
+test("OMP's own profile decides for the index and the recordings, whatever the variables say", () => {
+	const voice = join(data, "omp-native-voice");
+	const moved = join(data, "omp");
+	for (const name of ["work", "other"]) mkdirSync(join(moved, "profiles", name), { recursive: true });
+	let active: string | undefined;
+	followProfile(() => active);
+	for (const [omp, pi] of [["other", "other"], [undefined, "other"], ["", "other"], ["../other", undefined]]) {
+		for (const [name, value] of [["OMP_PROFILE", omp], ["PI_PROFILE", pi]] as const) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		// Undefined is the default profile, not a missing answer.
+		active = undefined;
+		assert.equal(archivePath(), voice);
+		assertData(join(config, "agent"), moved);
+		active = "work";
+		assert.equal(archivePath(), join(voice, "profiles", "work"));
+		assertData(join(config, "profiles", "work", "agent"), join(moved, "profiles", "work"));
+	}
+	active = "../work";
+	assert.throws(() => archivePath(), /Invalid OMP profile/);
+	// Without that function, the variables decide again.
+	followProfile(undefined);
+	process.env.OMP_PROFILE = "other";
+	assert.equal(archivePath(), join(voice, "profiles", "other"));
 });

@@ -13,12 +13,13 @@ import {
 	voiceTurn, voiceTurns, type Transcript,
 } from "../src/transcripts.ts";
 
-const environment = { XDG_DATA_HOME: process.env.XDG_DATA_HOME };
+const environment = Object.fromEntries(["XDG_DATA_HOME", "OMP_PROFILE", "PI_PROFILE"].map(name => [name, process.env[name]]));
 let temp: string;
 let recordings: string;
 
 beforeEach(() => {
 	temp = mkdtempSync(join(tmpdir(), "native-voice-transcripts-"));
+	for (const name of Object.keys(environment)) delete process.env[name];
 	process.env.XDG_DATA_HOME = join(temp, "data");
 	recordings = join(temp, "data", "omp-native-voice", "recordings");
 });
@@ -183,6 +184,10 @@ test("audio that is not an archived Native Voice note of the same content is ref
 		{ ...inline(voice), sourcePath: `/data/./omp-native-voice/recordings/session-1/${name}` },
 		{ ...inline(voice), sourcePath: `/data//omp-native-voice/recordings/session-1/${name}` },
 		{ ...inline(voice), sourcePath: `/data/not-omp-native-voice/recordings/session-1/${name}` },
+		...[
+			"profiles", "profiles/..", "profiles/.", "profiles/", "profiles/.hidden", "profiles/Work", "profiles/work.",
+			"profiles/a/b", `profiles/${"x".repeat(65)}`, "work", "other/work",
+		].map(folder => ({ ...inline(voice), sourcePath: `/data/omp-native-voice/${folder}/recordings/session-1/${name}` })),
 		{ ...inline(voice), sourcePath: `${voice.path}/` },
 		{ ...inline(voice), sourcePath: join(recordings, "session 1", name) },
 		{ ...inline(voice), sourcePath: join(recordings, name) },
@@ -599,6 +604,59 @@ test("a private transcript joins only a note sent from this machine's archive", 
 	sidecar(voice, { text: "Private words." });
 	assert.deepEqual(readTranscript(voice.sha256), transcript);
 	assert.deepEqual(unsavedTranscripts([both]), [{ entryId: "a", index: 1, transcript }]);
+});
+
+test("each profile reads and queues only its own notes, but words saved in a chat stay with it", () => {
+	const standard = note(1);
+	sidecar(standard, { text: "Default words." });
+	process.env.OMP_PROFILE = "work";
+	const work = note(1);
+	assert.equal(transcriptDirectory(), join(temp, "data", "omp-native-voice", "profiles", "work", "transcripts"));
+	assert.equal(readTranscript(work.sha256), undefined);
+	assert.equal(voiceTurn(user("a", null, [inline(work)]))?.text, "[Voice note 1 · transcript unavailable]");
+	sidecar(work, { text: "Work words." });
+
+	// The same audio, sent from both archives.
+	const session = [user("a", null, [inline(standard), blob(work)])];
+	const own = (index: number, words: string) => [{ entryId: "a", index, transcript: transcriptOf(standard, { text: words }) }];
+	assert.deepEqual(voiceJobs(session), [job(work)]);
+	assert.deepEqual(pendingVoiceJobs(session), [job(work)]);
+	assert.deepEqual(unsavedTranscripts(session), own(1, "Work words."));
+
+	process.env.OMP_PROFILE = "default";
+	assert.deepEqual(voiceJobs(session), [job(standard)]);
+	assert.deepEqual(unsavedTranscripts(session), own(0, "Default words."));
+
+	// Neither a third profile nor an invalid one has either archive.
+	for (const name of ["other", "..", "../work"]) {
+		process.env.OMP_PROFILE = name;
+		assert.equal(readTranscript(work.sha256), undefined, name);
+		assert.deepEqual(voiceJobs(session), [], name);
+		assert.deepEqual(unsavedTranscripts(session), [], name);
+		const branchHolds = [...session, saved("b", "a", "a", 0, transcriptOf(standard)), saved("c", "b", "a", 1, transcriptOf(work))];
+		assert.deepEqual(countSaved(branchHolds), { saved: 2, total: 2 }, name);
+		assert.deepEqual(voiceTurns(branchHolds)[0]?.parts.map(part => part.type === "voice" && part.transcript?.text),
+			[transcriptOf(work).text, transcriptOf(work).text], name);
+	}
+});
+
+test("a link in place of a profile's folder leads to no transcript", { skip: process.platform === "win32" }, () => {
+	const voice = note(1);
+	sidecar(voice);
+	const data = dirname(recordings);
+	process.env.OMP_PROFILE = "work";
+	mkdirSync(join(data, "profiles"));
+	symlinkSync(data, join(data, "profiles", "work"));
+	assert.equal(readTranscript(voice.sha256), undefined);
+	rmSync(join(data, "profiles"), { recursive: true });
+	const elsewhere = join(temp, "elsewhere");
+	mkdirSync(elsewhere);
+	symlinkSync(elsewhere, join(data, "profiles"));
+	sidecar(voice);
+	assert.ok(existsSync(join(elsewhere, "work", "transcripts", `${voice.sha256}.json`)));
+	assert.equal(readTranscript(voice.sha256), undefined);
+	delete process.env.OMP_PROFILE;
+	assert.deepEqual(readTranscript(voice.sha256), transcriptOf(voice));
 });
 
 test("a transcript is read from its own private sidecar, without the recording", () => {
