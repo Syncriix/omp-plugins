@@ -40,7 +40,11 @@ export function archivePath(): string {
 export function privateDirectories(directory: string): string[] {
 	const data = dataPath();
 	const directories = [directory];
-	while (directories[0] !== data) directories.unshift(dirname(directories[0]));
+	while (directories[0] !== data) {
+		const parent = dirname(directories[0]);
+		if (parent === directories[0]) throw new Error("Directory outside Native Voice storage");
+		directories.unshift(parent);
+	}
 	return directories;
 }
 

@@ -6,7 +6,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { archivedClipId, archivePath, importClip, listClips, storeWav } from "../src/archive.ts";
+import { archivedClipId, archivePath, importClip, listClips, privateDirectories, storeWav } from "../src/archive.ts";
 
 const environment = Object.fromEntries(["XDG_DATA_HOME", "HOME", "OMP_PROFILE", "PI_PROFILE"]
 	.map(name => [name, process.env[name]]));
@@ -147,6 +147,12 @@ test("without an absolute XDG_DATA_HOME the archive is under the home directory"
 	assert.equal(dirname(clip.path), expected);
 	delete process.env.XDG_DATA_HOME;
 	assert.deepEqual(listClips("session-1"), [clip]);
+});
+
+test("an archive outside the current data directory has no private directory chain", () => {
+	const oldArchive = archivePath();
+	process.env.XDG_DATA_HOME = join(temp, "elsewhere");
+	assert.throws(() => privateDirectories(oldArchive), /outside Native Voice storage/);
 });
 
 test("a named profile has a private archive of its own, and no profile sees another one's clips", () => {
